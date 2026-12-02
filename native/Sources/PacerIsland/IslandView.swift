@@ -17,7 +17,7 @@ struct IslandView: View {
         .foregroundStyle(PacerPalette.primary)
         .modifier(IslandSurface(appearance: model.appearance, attached: attached, flatEdge: model.dockedEdge,
             expanded: model.expanded, progress: presentation.expansion, collapsedRadius: model.collapsedCornerRadius,
-            notchBlack: model.atHardwareNotch ? presentation.blackOpacity : 0))
+            notchBlack: model.atHardwareNotch ? presentation.blackOpacity : 0, opacity: model.backgroundOpacity))
         .onHover { model.hover($0) }
         .onExitCommand { model.close() }
         // Light glass turns the island's system material light.

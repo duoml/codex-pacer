@@ -28,13 +28,14 @@ enum ClaudeConversationOpener {
         if activity.claudeCloud != nil { return await openCloud(activity) }
         guard let source = activity.sourceHostID else {
             // The process holding the session now outranks an earlier record.
-            let live = await Task.detached(priority: .userInitiated) {
-                ClaudeLiveSessionRegistry.holder(for: session, claudeHome: home).flatMap(HostApplication.application(above:))
+            let holder = await Task.detached(priority: .userInitiated) {
+                ClaudeLiveSessionRegistry.holder(for: session, claudeHome: home)
             }.value
+            let live = holder.flatMap(HostApplication.application(above:))
             let host = live ?? recordedHost
             let desktop = host?.isClaudeDesktop == false ? nil : await desktopDestination(for: activity, home: home)
             switch localDestination(host: host, desktop: desktop) {
-            case .host(let host): return await activate(host)
+            case .host(let host): return await activate(host, process: holder)
             case .desktop(let destination): return await openDesktop(destination)
             case .missing: return .failed(L10n.text("activity.claude_host_missing"))
             }
@@ -73,8 +74,8 @@ enum ClaudeConversationOpener {
         return .openedConversation
     }
 
-    @MainActor static func activate(_ host: HostApplication) async -> ActivityOpenOutcome {
-        await HostApplication.activate(host, provider: .claude)
+    @MainActor static func activate(_ host: HostApplication, process: pid_t? = nil) async -> ActivityOpenOutcome {
+        await HostApplication.activate(host, provider: .claude, process: process)
     }
 
     @MainActor private static func openDesktop(_ destination: URL) async -> ActivityOpenOutcome {

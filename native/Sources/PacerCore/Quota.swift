@@ -58,12 +58,63 @@ public enum QuotaProjection: Equatable, Sendable {
     case runsOut(after: TimeInterval)
 }
 
+/// What a relay granted and how much of it is used. It has no cycle, so there
+/// is nothing to pace and no reset to count down to.
+public struct QuotaAllowance: Codable, Equatable, Sendable {
+    public let used: Double
+    public let limit: Double
+    /// The symbol in front of an amount, such as "$".
+    public let currency: String
+
+    public var remaining: Double { max(0, limit - used) }
+    /// The share of the allowance that is left.
+    public var remainingPercent: Double? {
+        guard limit > 0, limit.isFinite else { return nil }
+        return min(100, max(0, remaining / limit * 100))
+    }
+    /// The share of the allowance that is used.
+    public var usedPercent: Double? { remainingPercent.map { 100 - $0 } }
+
+    public init(used: Double, limit: Double, currency: String = "$") {
+        self.used = used.isFinite ? max(0, used) : 0
+        self.limit = limit.isFinite ? max(0, limit) : 0
+        self.currency = currency
+    }
+
+    /// An amount with its symbol. The compact form drops cents sooner, for the collapsed bar.
+    public func text(_ value: Double, compact: Bool = false) -> String {
+        guard value.isFinite else { return currency + "—" }
+        let digits: Int
+        switch abs(value) {
+        case 10_000...: digits = 0
+        case 1_000..<10_000: digits = compact ? 0 : 2
+        case 100..<1_000: digits = compact ? 1 : 2
+        default: digits = 2
+        }
+        return currency + String(format: "%.\(digits)f", value)
+    }
+}
+
 public struct QuotaBucket: Codable, Equatable, Sendable, Identifiable {
     public let id: String
     public let name: String?
     public let plan: String?
     public let windows: [QuotaWindow]
     public let credits: CreditBalance?
+    /// Set when the bucket is a relay allowance instead of timed windows.
+    /// `windows` then holds that allowance as one untimed window.
+    public let allowance: QuotaAllowance?
+
+    public init(id: String, name: String?, plan: String?, windows: [QuotaWindow], credits: CreditBalance?, allowance: QuotaAllowance? = nil) {
+        self.id = id; self.name = name; self.plan = plan; self.windows = windows; self.credits = credits; self.allowance = allowance
+    }
+
+    /// An allowance as one bucket whose single window has no duration and no reset.
+    public static func allowance(_ allowance: QuotaAllowance, id: String, name: String? = nil) -> QuotaBucket {
+        QuotaBucket(id: id, name: name, plan: nil,
+                    windows: [QuotaWindow(id: id + "/allowance", usedPercent: allowance.usedPercent, durationMinutes: nil, resetsAt: nil)],
+                    credits: nil, allowance: allowance)
+    }
 }
 
 public struct QuotaSnapshot: Codable, Equatable, Sendable {

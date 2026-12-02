@@ -332,7 +332,8 @@ public struct ActivityApplicationState: Sendable {
         let allRequests = codexReceivedRequests + codexLogRequests + harnesses.values.flatMap(\.requests) + demoRequests
         let hiddenRequests = Set(allRequests.filter { hidden.contains($0.activity.canonicalized().id) }.map { "request:" + $0.id })
         return notices.filter { notice in
-            !hiddenRequests.contains(notice.id) && (notice.kind == .lowQuota || !hidden.contains { notice.id.hasPrefix($0 + ":") })
+            !hiddenRequests.contains(notice.id)
+                && ([IslandNotice.Kind.lowQuota, .quotaRestored].contains(notice.kind) || !hidden.contains { notice.id.hasPrefix($0 + ":") })
         }
     }
     public mutating func removeActivities(_ ids: Set<String>, at now: Date) { replaceActivities(activities.filter { !ids.contains($0.id) }, at: now) }

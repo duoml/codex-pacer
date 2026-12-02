@@ -12,13 +12,13 @@ struct SettingsAppearancePane: View {
     @Binding var appearance: IslandAppearance
     @Binding var accent: PacerAccent
     @Binding var barSize: CompactBarSize
+    @Binding var backgroundOpacity: Double
     @Binding var displayMode: IslandDisplayMode
     @Binding var position: IslandPosition?
     @Binding var displayID: Int
     @Binding var fullscreen: Bool
     @Binding var positionPerDisplay: Bool
 
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.pacerAccent) private var controlAccent
     private var glassAvailable: Bool { IslandAppearance.supportsLiquidGlass }
     private var layout: IslandDisplayMode.Layout {
@@ -57,18 +57,24 @@ struct SettingsAppearancePane: View {
                 HStack(spacing: 10) { material(.liquidGlass); material(.liquidGlassLight) }
             }
             .padding(.vertical, 6)
+            // The material's frosted look is the system's; how much of the
+            // desktop shows through is set by the opacity row below it.
             if appearance.isGlass, glassAvailable {
                 CardRow(title: L10n.text("appearance.glass_transparency"),
-                        info: collapsedStaysBlack && !reduceTransparency ? L10n.text("appearance.glass_notch_info") : nil) {
-                    if reduceTransparency {
-                        Text(L10n.text("appearance.glass_reduced")).font(.system(size: 12.5)).foregroundStyle(.secondary)
-                    } else {
-                        Text(L10n.text("appearance.glass_system")).font(.system(size: 12.5)).foregroundStyle(.secondary)
-                        Button(L10n.text("appearance.glass_adjust")) {
-                            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Appearance-Settings.extension")!)
-                        }.buttonStyle(.main)
-                    }
+                        info: collapsedStaysBlack ? L10n.text("appearance.glass_notch_info") : nil) {
+                    Text(L10n.text("appearance.glass_system")).font(.system(size: 12.5)).foregroundStyle(.secondary)
+                    Button(L10n.text("appearance.glass_adjust")) {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Appearance-Settings.extension")!)
+                    }.buttonStyle(.main)
                 }
+            }
+            CardRow(title: L10n.text("appearance.background_opacity"), info: L10n.text("appearance.background_opacity_info")) {
+                Slider(value: $backgroundOpacity, in: IslandBackgroundOpacity.minimum...1, step: IslandBackgroundOpacity.step)
+                    .frame(width: 200)
+                    .accessibilityLabel(L10n.text("appearance.background_opacity"))
+                Text(IslandBackgroundOpacity.label(backgroundOpacity))
+                    .font(.system(size: 12.5)).monospacedDigit().foregroundStyle(.secondary)
+                    .frame(width: 40, alignment: .trailing)
             }
         }
         MainCard {

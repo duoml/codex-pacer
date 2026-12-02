@@ -100,6 +100,10 @@ public enum ExpandedPanelPresentation {
     /// Both windows split the ring when the account reports 5 hours. Five
     /// hours alone falls back to the week for an account without that window.
     public static func gauge(provider: AgentProvider, snapshot: QuotaSnapshot?, periods: ExpandedPanelOptions.Periods) -> Gauge {
+        // An allowance is one untimed window: nothing splits it and no period setting applies.
+        if QuotaDashboardPresentation.isAllowance(provider: provider, snapshot: snapshot) {
+            return Gauge(provider: provider, period: .weekly, split: false)
+        }
         let fiveHour = QuotaDashboardPresentation.window(provider: provider, snapshot: snapshot, period: .fiveHour) != nil
         let weekly = QuotaDashboardPresentation.window(provider: provider, snapshot: snapshot, period: .weekly) != nil
         if fiveHour, !weekly { return Gauge(provider: provider, period: .fiveHour, split: false) }

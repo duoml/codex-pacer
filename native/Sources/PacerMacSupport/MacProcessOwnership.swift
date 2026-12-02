@@ -22,6 +22,44 @@ extension ProcessOwnership {
         information(pid).map { $0.kp_eproc.e_ppid }
     }
 
+    /// The device number of `pid`'s controlling terminal: nil for a daemon
+    /// under launchd, and for another user's process.
+    public static func controllingDevice(of pid: pid_t) -> UInt32? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size, info.pbi_pid == pid else { return nil }
+        // A process without a terminal reports NODEV, which arrives as all ones.
+        let device = info.e_tdev
+        return device == 0 || device == UInt32.max ? nil : device
+    }
+
+    /// The `/dev` path of the serial terminal with device number `device`,
+    /// such as `/dev/ttys007`.
+    public static func terminalPath(forDevice device: UInt32) -> String? {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: "/dev") else { return nil }
+        for name in names where name.hasPrefix("ttys") && name.dropFirst(4).allSatisfy(\.isNumber) {
+            var status = stat()
+            if lstat("/dev/" + name, &status) == 0, UInt32(status.st_rdev) == device { return "/dev/" + name }
+        }
+        return nil
+    }
+
+    /// `pid`'s controlling terminal as a device path, the key a scriptable
+    /// terminal matches its surfaces by.
+    public static func terminalDevice(of pid: pid_t) -> String? {
+        controllingDevice(of: pid).flatMap(terminalPath(forDevice:))
+    }
+
+    /// The working directory of one of this user's processes.
+    public static func workingDirectory(of pid: pid_t) -> String? {
+        var info = proc_vnodepathinfo()
+        let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return nil }
+        return withUnsafePointer(to: &info.pvi_cdir.vip_path) { pointer in
+            pointer.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
+        }
+    }
+
     /// `proc_pidinfo` is denied for the root-owned `login` that Terminal and
     /// iTerm place above each shell; the process table is readable.
     private static func information(_ pid: pid_t) -> kinfo_proc? {

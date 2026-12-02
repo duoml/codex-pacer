@@ -34,6 +34,7 @@ struct SettingsView: View {
     @State private var compactLayout = CompactIslandLayout.load()
     @State private var componentOptions = CompactComponentOptions.load()
     @State private var barSize = CompactBarSize.load()
+    @State private var backgroundOpacity = IslandBackgroundOpacity.stored()
     @State private var appearance = IslandAppearance.stored
     @State private var theme = AppTheme(defaults: .standard)
     @State private var accent = PacerAccent(defaults: .standard)
@@ -45,6 +46,10 @@ struct SettingsView: View {
     @State private var singleTask = ActivityBadgeSingleTask()
     @State private var windowID = UserDefaults.standard.string(forKey: "quotaWindowID") ?? "auto"
     @State private var claudeWindowID = UserDefaults.standard.string(forKey: "claudeQuotaWindowID") ?? "auto"
+    // A relay's address and key while they are typed; the key never outlives the field.
+    @State private var relayAddress = ""
+    @State private var relayKey = ""
+    @State private var relayIssue: String?
     @State private var completedRetention = UserDefaults.standard.object(forKey: "completedRetentionMinutes") as? Int ?? 30
     @State private var hideProjects = UserDefaults.standard.bool(forKey: "hideProjects")
     @State private var monitorSSH = UserDefaults.standard.object(forKey: "monitorSSH") == nil || UserDefaults.standard.bool(forKey: "monitorSSH")
@@ -324,7 +329,7 @@ struct SettingsView: View {
                 CardToggle(title: L10n.text("settings.hide_projects"), info: L10n.text("settings.hide_projects_help"), isOn: $hideProjects)
             }
         case .appearance:
-            SettingsAppearancePane(model: model, theme: $theme, appearance: $appearance, accent: $accent, barSize: $barSize, displayMode: $displayMode, position: $position,
+            SettingsAppearancePane(model: model, theme: $theme, appearance: $appearance, accent: $accent, barSize: $barSize, backgroundOpacity: $backgroundOpacity, displayMode: $displayMode, position: $position,
                 displayID: $displayID, fullscreen: $fullscreen, positionPerDisplay: $positionPerDisplay)
         case .collapsedBar:
             SettingsCollapsedBarPane(model: model, layout: $compactLayout, selection: $collapsedSelection, singleTask: $singleTask,
@@ -411,6 +416,7 @@ struct SettingsView: View {
                 } else {
                     ModuleMonitoringRow(monitoring: model.claudeMonitoring, retry: { model.retryClaudeLocalSetup() })
                     claudeAccountRow
+                    claudeRelaySection
                 }
                 if model.enabledProviders.contains(provider) {
                     ProviderQuotaRow(model: model, provider: provider, openHistory: { pane = .history })
@@ -482,6 +488,23 @@ struct SettingsView: View {
     /// Sign-in reads as a status. A button appears only when Claude needs the
     /// user; switching accounts otherwise waits in the row's menu.
     private var claudeAccountRow: some View {
+        // Through a relay there is no account to sign in to; the row names the relay instead.
+        if let relay = model.claudeRelayBaseURL {
+            AnyView(claudeRelayRow(relay))
+        } else {
+            AnyView(claudeAccountStatusRow)
+        }
+    }
+
+    private func claudeRelayRow(_ relay: URL) -> some View {
+        let failed = model.providerQuotaError(.claude) != nil
+        return CardStatusRow(title: L10n.text("provider.account"), state: L10n.text("claude.relay.status", relay.host ?? ""),
+                             tint: failed ? MainPalette.attention : MainPalette.positive, help: L10n.text("claude.relay.status_help")) {
+            Button(L10n.text("claude.relay.use_account")) { model.removeClaudeRelay() }.buttonStyle(.main)
+        }
+    }
+
+    private var claudeAccountStatusRow: some View {
         let workspace = model.claudeNeedsOrganizationSelection, signedOut = model.claudeConnectionNeeded && !workspace
         let signedIn = !model.claudeConnectionNeeded && model.claudeQuotaSource != nil
         let (tint, key): (Color, String) =
@@ -511,6 +534,34 @@ struct SettingsView: View {
             }
             .disabled(unavailable)
         }
+    }
+
+    /// Claude Code through a relay: its address and API key. Pacer reads nothing
+    /// from Claude Code's own settings; the key goes to the login keychain only.
+    private var claudeRelaySection: some View {
+        CardRow(title: L10n.text("claude.relay.title")) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    TextField(L10n.text("claude.relay.base_url"), text: $relayAddress, prompt: Text("https://…"))
+                        .textFieldStyle(.roundedBorder).labelsHidden()
+                    SecureField(L10n.text("claude.relay.key"), text: $relayKey, prompt: Text("sk-…"))
+                        .textFieldStyle(.roundedBorder).labelsHidden().onSubmit(saveRelay)
+                    Button(L10n.text("common.save"), action: saveRelay).buttonStyle(.mainProminent)
+                        .disabled(relayAddress.isEmpty || relayKey.isEmpty)
+                }
+                Text(relayIssue ?? L10n.text("claude.relay.help")).font(.system(size: 11.5))
+                    .foregroundStyle(relayIssue == nil ? Color.secondary : MainPalette.attention).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .onAppear { if relayAddress.isEmpty { relayAddress = model.claudeRelayBaseURL?.absoluteString ?? "" } }
+    }
+
+    private func saveRelay() {
+        // The key field clears either way; a key never stays in view state.
+        defer { relayKey = "" }
+        if RelayQuotaClient.validatedBaseURL(relayAddress) == nil { relayIssue = L10n.text("claude.relay.invalid_url"); return }
+        guard RelayQuotaClient.validatedKey(relayKey) != nil else { relayIssue = L10n.text("claude.relay.invalid_key"); return }
+        relayIssue = model.saveClaudeRelay(baseURL: relayAddress, key: relayKey) ? nil : L10n.text("claude.relay.invalid_key")
     }
 
     @ViewBuilder private var codexLocations: some View {
@@ -603,7 +654,7 @@ struct SettingsView: View {
     /// after, so a slider drag or quick toggling restarts sources at most once.
     private var liveSettings: LiveSettings {
         LiveSettings(modules: modules, displayMode: displayMode, position: position, layout: compactLayout, componentOptions: componentOptions,
-            barSize: barSize, appearance: appearance, theme: theme, accent: accent,
+            barSize: barSize, appearance: appearance, backgroundOpacity: backgroundOpacity, theme: theme, accent: accent,
             quotaStyle: quotaStyle, fullscreen: fullscreen, displayID: displayID, positionPerDisplay: positionPerDisplay, metric: metric, singleTask: singleTask,
             windowID: windowID, claudeWindowID: claudeWindowID, retention: completedRetention, hideProjects: hideProjects, showsAppButtons: showsAppButtons,
             monitorSSH: monitorSSH, monitorDurable: monitorDurable, showEmbeddedClaudeSessions: showEmbeddedClaudeSessions,
@@ -633,6 +684,7 @@ struct SettingsView: View {
         compactLayout.save(to: defaults)
         componentOptions.save(to: defaults)
         barSize.save(to: defaults)
+        IslandBackgroundOpacity.save(backgroundOpacity, to: defaults)
         // Retired preferences.
         for key in ["performanceRefreshMode", "quotaDashboardPeriod", "showInMenuBar",
                     "glassStyle", "glassTint", "glassTransparency", "glassCornerRadius",
@@ -728,6 +780,7 @@ private struct LiveSettings: Equatable {
     var componentOptions: CompactComponentOptions
     var barSize: CompactBarSize
     var appearance: IslandAppearance
+    var backgroundOpacity: Double
     var theme: AppTheme
     var accent: PacerAccent
     var quotaStyle: ExpandedQuotaStyle

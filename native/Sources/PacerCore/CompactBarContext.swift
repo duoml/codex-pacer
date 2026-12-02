@@ -11,7 +11,7 @@ public struct CompactBarContext: Codable, Equatable, Sendable {
             self.provider = provider; self.failed = failed
             self.snapshot = snapshot.map { value in
                 QuotaSnapshot(buckets: value.buckets.map {
-                    QuotaBucket(id: $0.id, name: nil, plan: nil, windows: $0.windows, credits: nil)
+                    QuotaBucket(id: $0.id, name: nil, plan: nil, windows: $0.windows, credits: nil, allowance: $0.allowance)
                 }, capturedAt: value.capturedAt, accountScope: nil, resetCredits: nil)
             }
         }

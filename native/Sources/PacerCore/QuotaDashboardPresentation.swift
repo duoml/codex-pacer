@@ -50,7 +50,17 @@ public enum QuotaDashboardPresentation {
         snapshot.flatMap { value in value.buckets.first { $0.id == provider.rawValue } ?? value.buckets.first }
     }
     public static func window(provider: AgentProvider, snapshot: QuotaSnapshot?, period: Period) -> QuotaWindow? {
-        bucket(provider: provider, snapshot: snapshot)?.windows.first { $0.durationMinutes == period.minutes }
+        let bucket = bucket(provider: provider, snapshot: snapshot)
+        // An allowance has no period; its one window stands for both.
+        if bucket?.allowance != nil { return bucket?.windows.first }
+        return bucket?.windows.first { $0.durationMinutes == period.minutes }
+    }
+    /// The relay allowance a service shows instead of timed windows.
+    public static func allowance(provider: AgentProvider, snapshot: QuotaSnapshot?) -> QuotaAllowance? {
+        bucket(provider: provider, snapshot: snapshot)?.allowance
+    }
+    public static func isAllowance(provider: AgentProvider, snapshot: QuotaSnapshot?) -> Bool {
+        allowance(provider: provider, snapshot: snapshot) != nil
     }
     public static func isWeeklyOnly(provider: AgentProvider, snapshot: QuotaSnapshot?) -> Bool {
         window(provider: provider, snapshot: snapshot, period: .weekly) != nil && window(provider: provider, snapshot: snapshot, period: .fiveHour) == nil
@@ -83,22 +93,24 @@ public enum QuotaDashboardPresentation {
     /// `preservingOrder` keeps the panel's block order instead of the services'
     /// usual one. `periods` limits which windows each service draws: Classic
     /// shows one ring per window for a lone service, and one ring per service
-    /// otherwise, on the week unless only 5 hours is chosen.
+    /// otherwise, on the week unless only 5 hours is chosen. A service whose
+    /// snapshot carries an allowance gets one unlabelled ring, like credits.
     public static func slots(providers: [AgentProvider], style: Style, preservingOrder: Bool = false,
-                             periods: (AgentProvider) -> ExpandedPanelOptions.Periods = { _ in .both }) -> [Slot] {
+                             periods: (AgentProvider) -> ExpandedPanelOptions.Periods = { _ in .both },
+                             snapshots: [AgentProvider: QuotaSnapshot] = [:]) -> [Slot] {
         let ordered = order(providers, preservingOrder: preservingOrder)
+        func whole(_ provider: AgentProvider) -> Bool {
+            HarnessRegistry.descriptor(for: provider)?.reportsAccountCredits == true || isAllowance(provider: provider, snapshot: snapshots[provider])
+        }
         if style == .classic, let provider = ordered.first, ordered.count == 1 {
-            if HarnessRegistry.descriptor(for: provider)?.reportsAccountCredits == true {
-                return [Slot(provider: provider, period: nil, identifiesProvider: true)]
-            }
+            if whole(provider) { return [Slot(provider: provider, period: nil, identifiesProvider: true)] }
             let chosen = periods(provider)
             return Period.allCases.filter { chosen == .both || (chosen == .weekly) == ($0 == .weekly) }
                 .map { Slot(provider: provider, period: $0, identifiesProvider: false) }
         }
         return ordered.map {
-            let credits = HarnessRegistry.descriptor(for: $0)?.reportsAccountCredits == true
-            return Slot(provider: $0, period: credits ? nil : style == .classic && periods($0) == .fiveHour ? .fiveHour : .weekly,
-                identifiesProvider: credits || style == .classic)
+            whole($0) ? Slot(provider: $0, period: nil, identifiesProvider: true)
+                : Slot(provider: $0, period: style == .classic && periods($0) == .fiveHour ? .fiveHour : .weekly, identifiesProvider: style == .classic)
         }
     }
     private static func order(_ providers: [AgentProvider], preservingOrder: Bool) -> [AgentProvider] {
@@ -123,7 +135,7 @@ public enum QuotaDashboardPresentation {
         let ordered = order(providers, preservingOrder: preservingOrder)
         if usesLegacyCodexDisplay(providers: ordered, snapshot: snapshots[.codex], style: style) { return Layout(kind: .legacyCodex, slots: []) }
         if ordered == [.deepseek] { return Layout(kind: .deepseekSolo, slots: []) }
-        let drawn = Self.slots(providers: ordered, style: style, preservingOrder: preservingOrder, periods: periods)
+        let drawn = Self.slots(providers: ordered, style: style, preservingOrder: preservingOrder, periods: periods, snapshots: snapshots)
         if style == .classic { return Layout(kind: .classicRings, slots: drawn) }
         let single = details && ordered.count == 1 && ordered.first.map {
             HarnessRegistry.descriptor(for: $0)?.reportsAccountCredits == true ||
@@ -169,11 +181,13 @@ public enum QuotaDashboardPresentation {
         public let classicHelp: String
         public let accessibilityLabel: String
         public let classicAccessibilityLabel: String
+        /// The relay allowance this reading stands for, when it is not a timed window.
+        public let allowance: QuotaAllowance?
 
         public init(provider: AgentProvider, period: Period, snapshot: QuotaSnapshot?, failed: Bool = false,
                     refreshing: Bool = false, sourceText: String? = nil, extraHelp: String? = nil, now: Date) {
             let bucket = QuotaDashboardPresentation.bucket(provider: provider, snapshot: snapshot)
-            let window = bucket?.windows.first { $0.durationMinutes == period.minutes }
+            let window = QuotaDashboardPresentation.window(provider: provider, snapshot: snapshot, period: period)
             let expired = QuotaDashboardPresentation.isExpired(window, at: now)
             let stale = snapshot?.isStale(at: now) == true || expired || failed
             let availability: Availability
@@ -189,15 +203,17 @@ public enum QuotaDashboardPresentation {
             self.init(provider: provider, period: period, window: window, availability: availability,
                 remainingQuotaPercent: window?.remainingPercent, remainingTimePercent: window?.remainingTimePercent(at: now),
                 capturedAt: snapshot?.capturedAt, freshnessText: freshness, sourceText: sourceText,
-                bucketName: bucket.flatMap { $0.id == provider.rawValue ? nil : $0.name ?? $0.id }, extraHelp: extraHelp, now: now)
+                bucketName: bucket.flatMap { $0.id == provider.rawValue ? nil : $0.name ?? $0.id }, extraHelp: extraHelp,
+                allowance: bucket?.allowance, now: now)
         }
 
         /// Typed readings also support independent unknown quota/time values.
         public init(provider: AgentProvider, period: Period, window: QuotaWindow?, availability: Availability,
                     remainingQuotaPercent: Double?, remainingTimePercent: Double?, capturedAt: Date?,
                     freshnessText: String, sourceText: String?, bucketName: String?, extraHelp: String? = nil,
-                    now: Date = Date()) {
+                    allowance: QuotaAllowance? = nil, now: Date = Date()) {
             self.provider = provider; self.period = period; self.window = window; self.date = now; self.extraHelp = extraHelp; self.availability = availability
+            self.allowance = allowance
             windowID = window?.id; durationMinutes = window?.durationMinutes
             resetsAt = window?.resetsAt?.timeIntervalSince1970; self.capturedAt = capturedAt?.timeIntervalSince1970
             self.bucketName = bucketName; remainingPercent = remainingQuotaPercent
@@ -218,21 +234,25 @@ public enum QuotaDashboardPresentation {
             projectionText = Self.projection(projection, inline: false); projectionInline = Self.projection(projection, inline: true)
             if case .runsOut = projection { projectionWarns = true } else { projectionWarns = false }
             if case .tooEarly = projection { projectionEarly = true } else { projectionEarly = false }
-            if [.available, .stale].contains(availability), let remainingPercent, remainingPercent.isFinite {
+            if [.available, .stale].contains(availability), allowance == nil, let remainingPercent, remainingPercent.isFinite {
                 otherPeriodText = [period.rawValue + " " + Self.percent(remainingPercent), window?.remainingSeconds(at: now).map {
                     $0 <= 0 ? L10n.text("dashboard.countdown_waiting") : Self.duration($0)
                 }].compactMap { $0 }.joined(separator: " · ")
             } else { otherPeriodText = nil }
-            var details = [L10n.text("dashboard.rings_help")]
+            // An allowance has no time or reset to explain; it says what was used and what was granted.
+            let allowanceSummary = allowance.map { L10n.text("dashboard.allowance_summary", $0.text($0.used), $0.text($0.limit)) }
+            var details = [L10n.text(allowance == nil ? "dashboard.rings_help" : "dashboard.allowance_help")]
             if let bucketName { details.append(bucketName) }
             if availability == .missingPeriod { details.append(L10n.text("dashboard.period_unavailable", period.accessibilityLabel)) }
-            details += [L10n.text("dashboard.time_remaining", timeText), resetDate]
+            if let allowanceSummary { details.append(allowanceSummary) }
+            else { details += [L10n.text("dashboard.time_remaining", timeText), resetDate] }
             splitHelp = (details + [verdictText, freshnessText].compactMap { $0 }).joined(separator: "\n")
             let proOnly = availability == .proOnly
-            var classicDetails = [L10n.text(proOnly ? "dashboard.pro_help" : "dashboard.rings_help")]
+            var classicDetails = [L10n.text(proOnly ? "dashboard.pro_help" : allowance == nil ? "dashboard.rings_help" : "dashboard.allowance_help")]
             if let bucketName { classicDetails.append(bucketName) }
             if availability == .missingPeriod { classicDetails.append(L10n.text("dashboard.period_unavailable", period.accessibilityLabel)) }
-            if !proOnly { classicDetails += [L10n.text("dashboard.time_remaining", timeText), resetDate] }
+            if let allowanceSummary { classicDetails.append(allowanceSummary) }
+            else if !proOnly { classicDetails += [L10n.text("dashboard.time_remaining", timeText), resetDate] }
             classicHelp = (classicDetails + [sourceText, freshnessText, extraHelp].compactMap { $0 }).joined(separator: "\n")
             let name = bucketName.map { provider.displayName + " " + $0 } ?? provider.displayName
             let summary = [resetDate, verdictText, freshnessText].compactMap { $0 }.joined(separator: ". ")
@@ -251,15 +271,16 @@ public enum QuotaDashboardPresentation {
             return Self(provider: provider, period: period, window: window, availability: availability,
                 remainingQuotaPercent: remainingPercent, remainingTimePercent: remainingTimePercent,
                 capturedAt: capturedAt.map(Date.init(timeIntervalSince1970:)), freshnessText: freshnessText,
-                sourceText: sourceText, bucketName: bucketName, extraHelp: extraHelp, now: now)
+                sourceText: sourceText, bucketName: bucketName, extraHelp: extraHelp, allowance: allowance, now: now)
         }
 
         public func classicHelp(providerHelp: String) -> String {
             let proOnly = availability == .proOnly
-            var details = [L10n.text(proOnly ? "dashboard.pro_help" : "dashboard.rings_help")]
+            var details = [L10n.text(proOnly ? "dashboard.pro_help" : allowance == nil ? "dashboard.rings_help" : "dashboard.allowance_help")]
             if let bucketName { details.append(bucketName) }
             if availability == .missingPeriod { details.append(L10n.text("dashboard.period_unavailable", period.accessibilityLabel)) }
-            if !proOnly { details += [L10n.text("dashboard.time_remaining", Self.percent(remainingTimePercent)), resetDate] }
+            if let allowance { details.append(L10n.text("dashboard.allowance_summary", allowance.text(allowance.used), allowance.text(allowance.limit))) }
+            else if !proOnly { details += [L10n.text("dashboard.time_remaining", Self.percent(remainingTimePercent)), resetDate] }
             details.append(providerHelp)
             return details.joined(separator: "\n")
         }

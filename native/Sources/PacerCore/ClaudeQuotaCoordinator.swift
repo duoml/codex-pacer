@@ -35,6 +35,7 @@ public struct ClaudeQuotaState: Sendable {
 public actor ClaudeQuotaCoordinator {
     private let services: ClaudeQuotaServices
     private let now: @Sendable () -> Date
+    private let cadence: ProviderQuotaRefreshPolicy.Cadence
     private let output: @Sendable (ClaudeQuotaState) async -> Void
     private var home: URL?, selection = ""
     private var enabled = false, webAvailable = false
@@ -52,8 +53,8 @@ public actor ClaudeQuotaCoordinator {
     private var pendingSeed: ClaudeQuotaState?
 
     public init(services: ClaudeQuotaServices, seed: ClaudeQuotaState? = nil, webAvailable: Bool = false, now: @escaping @Sendable () -> Date = { Date() },
-         output: @escaping @Sendable (ClaudeQuotaState) async -> Void) {
-        self.services = services; self.now = now; self.output = output
+         cadence: ProviderQuotaRefreshPolicy.Cadence = .standard, output: @escaping @Sendable (ClaudeQuotaState) async -> Void) {
+        self.services = services; self.now = now; self.output = output; self.cadence = cadence
         lastAttempt = seed?.lastAttempt; failures = seed?.failureCount ?? 0
         pendingSeed = seed; self.webAvailable = webAvailable
     }
@@ -86,7 +87,8 @@ public actor ClaudeQuotaCoordinator {
         guard enabled, webAvailable, generation.contains(epoch), let home, work == nil else { return false }
         let currentRevision = revision, retry = await client?.nextRetryAt()
         guard enabled, webAvailable, generation.contains(epoch), revision == currentRevision, work == nil, retry.map({ $0 <= now() }) ?? true else { return false }
-        guard ProviderQuotaRefreshPolicy.isDue(lastAttempt: lastAttempt, expanded: expanded, failures: failures, now: now(), force: force, expansion: expansion) else { return false }
+        guard ProviderQuotaRefreshPolicy.isDue(lastAttempt: lastAttempt, expanded: expanded, failures: failures, now: now(),
+                                                 force: force, expansion: expansion, cadence: cadence) else { return false }
         lastAttempt = now()
         let id = UUID(), organization = selection, binding = connectionContext
         workID = id

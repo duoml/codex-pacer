@@ -297,3 +297,47 @@ final class SharedQuotaCoordinationTests: XCTestCase {
         await changedBilling.stop()
     }
 }
+
+extension SharedQuotaCoordinationTests {
+    /// A relay's allowance is read every two minutes while the panel is open and every five while
+    /// it is closed; failures double that from the usual cap, and a forced read still goes at once.
+    func testARelayIsReadOnItsOwnCadence() async throws {
+        XCTAssertEqual(ProviderQuotaRefreshPolicy.Cadence.relay, .init(expanded: 120, collapsed: 300))
+        XCTAssertEqual(ProviderQuotaRefreshPolicy.interval(expanded: true, failures: 0, cadence: .relay), 120)
+        XCTAssertEqual(ProviderQuotaRefreshPolicy.interval(expanded: false, failures: 0, cadence: .relay), 300)
+        XCTAssertEqual(ProviderQuotaRefreshPolicy.interval(expanded: false, failures: 1, cadence: .relay), 600)
+        XCTAssertEqual(ProviderQuotaRefreshPolicy.interval(expanded: false, failures: 4, cadence: .relay), 600, "Capped at ten minutes")
+        XCTAssertEqual(ProviderQuotaRefreshPolicy.interval(expanded: true, failures: 2, cadence: .relay), 480)
+        XCTAssertEqual(ProviderQuotaRefreshPolicy.interval(expanded: true, failures: 3, cadence: .relay), 600, "Never more than ten minutes")
+        XCTAssertEqual(ProviderQuotaRefreshPolicy.interval(expanded: true, failures: 0), 30, "The services keep their cadence")
+
+        let clock = CoordinationClock(), client = CoordinationClient(try snapshot())
+        await client.succeed()
+        let relay = ClaudeQuotaCoordinator(services: .init(makeClient: { _, _, _ in client }, history: nil), webAvailable: true,
+                                           now: { clock.now() }, cadence: .relay, output: { _ in })
+        await relay.configure(home: home, organization: "", enabled: true, context: 1)
+        _ = await relay.refreshIfDue(expanded: false); await relay.waitForRefresh()
+        var reads = await client.reads
+        XCTAssertEqual(reads, 1)
+        clock.advance(299)
+        let early = await relay.refreshIfDue(expanded: false)
+        XCTAssertFalse(early, "Not before five minutes")
+        reads = await client.reads; XCTAssertEqual(reads, 1)
+        clock.advance(1)
+        let due = await relay.refreshIfDue(expanded: false); await relay.waitForRefresh()
+        XCTAssertTrue(due)
+        reads = await client.reads; XCTAssertEqual(reads, 2)
+        clock.advance(119)
+        let impatient = await relay.refreshIfDue(expanded: true)
+        XCTAssertFalse(impatient, "Open, the panel waits two minutes")
+        clock.advance(1)
+        let opened = await relay.refreshIfDue(expanded: true); await relay.waitForRefresh()
+        XCTAssertTrue(opened)
+        reads = await client.reads; XCTAssertEqual(reads, 3)
+        clock.advance(1)
+        let forced = await relay.refreshIfDue(expanded: true, force: true); await relay.waitForRefresh()
+        XCTAssertTrue(forced, "A forced read goes at once")
+        reads = await client.reads; XCTAssertEqual(reads, 4)
+        await relay.stop()
+    }
+}

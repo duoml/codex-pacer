@@ -300,9 +300,10 @@ private struct ProgressRingSample: View {
 private enum HelpTopic: Hashable {
     case collapsed, expanded, collaboration, module(AgentProvider)
 
-    /// Every module this Mac can run, in the registry's order.
+    /// Every module this Mac can run, in the registry's order, minus the ones this build hides.
     static var modules: [AgentProvider] {
-        HarnessRegistry.legacyIDs + HarnessRegistry.localHarnesses.filter { $0.platforms.contains(.macOS) }.map(\.descriptor.id)
+        (HarnessRegistry.legacyIDs + HarnessRegistry.localHarnesses.filter { $0.platforms.contains(.macOS) }.map(\.descriptor.id))
+            .filter { !HarnessRegistry.personalHiddenIDs.contains($0) }
     }
 
     static var all: [HelpTopic] { [.collapsed, .expanded, .collaboration] + modules.map(HelpTopic.module) }

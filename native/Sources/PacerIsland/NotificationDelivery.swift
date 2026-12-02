@@ -19,7 +19,8 @@ final class NotificationDelivery {
 
     func deliver(_ notice: IslandNotice) {
         guard defaults.bool(forKey: "systemNotifications") else { return }
-        let hidden = defaults.bool(forKey: "hideProjects") && notice.kind != .lowQuota
+        // Quota figures name no project, so Hide Project Names leaves both quota notices as they are.
+        let hidden = defaults.bool(forKey: "hideProjects") && ![IslandNotice.Kind.lowQuota, .quotaRestored].contains(notice.kind)
         Task {
             guard [.authorized, .provisional].contains(await authorizationStatus()) else { return }
             let content = UNMutableNotificationContent()

@@ -32,6 +32,8 @@ package actor AntigravityQuotaCoordinator: LocalHarnessQuotaCoordinator {
     private var scopeCheckedAt: Date?
     private static let scopeLifetime: TimeInterval = 150
     private var policies: [String: AttentionPolicy] = [:]
+    /// Quota that came back, one policy per bucket, like the low notices above.
+    private var recoveries: [String: QuotaRecoveryPolicy] = [:]
 
     package init(client: AntigravityLocalClient, session: UInt64, home: URL, credential: DeepSeekHistoryCredential,
                  history: QuotaHistoryStore, now: @escaping @Sendable () -> Date = { Date() },
@@ -92,20 +94,28 @@ package actor AntigravityQuotaCoordinator: LocalHarnessQuotaCoordinator {
 
     private func clearReading() {
         scope = nil; state.snapshot = nil; state.history = .init(); state.warning = nil; state.error = nil
-        policies.removeAll()
+        policies.removeAll(); recoveries.removeAll()
     }
 
     private func notices(_ reading: QuotaSnapshot) -> [IslandNotice] {
         guard let scope else { return [] }
         return reading.buckets.flatMap { bucket -> [IslandNotice] in
             let baseline = policies[bucket.id] == nil
-            let notices = policies[bucket.id, default: AttentionPolicy()].quotaNotices(reading.showing(bucket), at: now()) { window in
+            let showing = reading.showing(bucket)
+            let notices = policies[bucket.id, default: AttentionPolicy()].quotaNotices(showing, at: now()) { window in
                 L10n.text(window.durationMinutes == 300 ? "antigravity.quota.low" : "antigravity.quota.week_low", bucket.name ?? bucket.id)
             }
-            return baseline ? [] : notices.map {
+            // The recovery policy keeps its own baseline too; like the low notice, the first reading says nothing.
+            var recovery = recoveries[bucket.id, default: QuotaRecoveryPolicy()]
+            let recovered = recovery.notices(showing, at: now()) { $0.name ?? $0.id }
+            recoveries[bucket.id] = recovery
+            return baseline ? [] : (notices.map {
                 IslandNotice(id: "antigravity:" + scope + ":" + $0.id, kind: $0.kind,
                     title: "Antigravity · " + $0.title, detail: $0.detail)
-            }
+            } + recovered.map {
+                IslandNotice(id: "antigravity:" + scope + ":recovered:" + $0.id, kind: $0.kind,
+                    title: "Antigravity · " + $0.title, detail: $0.detail)
+            })
         }
     }
 

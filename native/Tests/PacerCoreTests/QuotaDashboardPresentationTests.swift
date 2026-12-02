@@ -14,6 +14,42 @@ final class QuotaDashboardPresentationTests: XCTestCase {
         XCTAssertNil(unknown.timeFraction); XCTAssertEqual(zero.timeFraction, 0)
         XCTAssertNotEqual(unknown.accessibilityLabel, zero.accessibilityLabel)
     }
+    func testAllowanceReadsAsOneUntimedWindowWithoutPaceOrReset() throws {
+        typealias P = QuotaDashboardPresentation
+        let allowance = QuotaAllowance(used: 2029.86, limit: 4000)
+        let granted = QuotaSnapshot(buckets: [.allowance(allowance, id: "claude")], capturedAt: now,
+                                    accountScope: "synthetic-only", resetCredits: nil)
+        XCTAssertTrue(P.isAllowance(provider: .claude, snapshot: granted))
+        XCTAssertFalse(P.isAllowance(provider: .codex, snapshot: snapshot([("codex", [window("week", minutes: 10080)])])),
+                       "A service with timed windows has no allowance")
+        XCTAssertEqual(allowance.remaining, 1970.14, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(allowance.remainingPercent), 49.2535, accuracy: 0.001)
+        XCTAssertEqual(allowance.text(allowance.remaining), "$1970.14"); XCTAssertEqual(allowance.text(allowance.remaining, compact: true), "$1970")
+        XCTAssertEqual(allowance.text(37.657), "$37.66"); XCTAssertEqual(allowance.text(237.657, compact: true), "$237.7")
+        XCTAssertEqual(allowance.text(12_345.6, compact: true), "$12346")
+        for period in [P.Period.fiveHour, .weekly] {
+            let reading = P.Reading(provider: .claude, period: period, snapshot: granted, now: now)
+            XCTAssertEqual(reading.availability, .available, "Either period names the one window an allowance has")
+            XCTAssertEqual(reading.allowance, allowance); XCTAssertEqual(reading.windowID, "claude/allowance")
+            XCTAssertNil(reading.pacePercent); XCTAssertNil(reading.verdict); XCTAssertNil(reading.projectionText)
+            XCTAssertNil(reading.otherPeriodText)
+            XCTAssertEqual(reading.splitHelp, [L10n.text("dashboard.allowance_help"),
+                L10n.text("dashboard.allowance_summary", "$2029.86", "$4000.00"), reading.freshnessText].joined(separator: "\n"))
+        }
+        let layout = P.layout(providers: [.claude], snapshots: [.claude: granted], style: .split, now: now)
+        XCTAssertEqual(layout.kind, .splitSingle); XCTAssertEqual(layout.slots.map(\.period), [nil])
+        XCTAssertEqual(layout.slots.first?.title, AgentProvider.claude.displayName)
+        XCTAssertEqual(P.slots(providers: [.claude], style: .classic, snapshots: [.claude: granted]).map(\.period), [nil])
+        XCTAssertFalse(P.slots(providers: [.claude], style: .split).map(\.period) == [nil], "Without a reading the slots stay on the week")
+        let gauge = ExpandedPanelPresentation.gauge(provider: .claude, snapshot: granted, periods: .both)
+        XCTAssertEqual(gauge.period, .weekly); XCTAssertFalse(gauge.split, "One window never splits into two arcs")
+        // Buckets saved before allowances existed decode without one.
+        let old = Data(#"{"buckets":[{"id":"codex","name":null,"plan":null,"windows":[{"id":"codex/primary","usedPercent":20,"durationMinutes":300,"resetsAt":null}],"credits":null}],"capturedAt":0}"#.utf8)
+        let restored = try JSONDecoder().decode(QuotaSnapshot.self, from: old)
+        XCTAssertNil(restored.buckets.first?.allowance)
+        let roundTrip = try JSONDecoder().decode(QuotaSnapshot.self, from: JSONEncoder().encode(granted))
+        XCTAssertEqual(roundTrip.buckets.first?.allowance, allowance)
+    }
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
     private func window(_ id: String, minutes: Int?, used: Double? = 20, reset: Date? = nil) -> QuotaWindow {
         QuotaWindow(id: id, usedPercent: used, durationMinutes: minutes,

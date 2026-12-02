@@ -197,7 +197,9 @@ final class PanelController: NSObject {
         let islandFrame: (Bool) -> CGRect
         if !layout.attached, let placement = IslandPlacement.load(from: model.defaults) {
             // Free Move: the dragged place, opening toward the room it has.
-            let vertical = placement.vertical, visible = screen.visibleFrame, content = model.panelContentHeight
+            // A free bar may reach the screen's top edge, under the menu bar's middle, like the island;
+            // a side strip stays below the menu bar, which holds the Apple menu at the left.
+            let vertical = placement.vertical, visible = vertical ? screen.visibleFrame : moveArea(screen), content = model.panelContentHeight
             let barSize = vertical ? stripSize : headerSize
             let width = vertical ? layout.stripWidth + sidePanelWidth : expandedWidth
             let arranged = { (expanded: Bool) in
@@ -317,13 +319,15 @@ final class PanelController: NSObject {
         let sides = IslandFreeSides(attached: model.isAttached, flatEdge: model.dockedEdge)
         let screenSide = IslandFreeSides.all.subtracting(sides)
         let appearance = model.appearance
-        let glass = appearance.isGlass && IslandAppearance.supportsLiquidGlass && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let glass = appearance.isGlass && IslandAppearance.supportsLiquidGlass
         let radius = CGFloat(model.barMetrics.shoulder)
         guard move == nil, panel.isVisible, !model.atHardwareNotch, !glass, !screenSide.isEmpty, radius > 0,
               frame.width > 1, frame.height > 1 else {
             decoration?.orderOut(nil); return
         }
-        let fill = NSColor(appearance == .graphite ? IslandAppearance.graphiteFace : appearance.isLight ? IslandAppearance.lightFace : .black)
+        let face = NSColor(appearance == .graphite ? IslandAppearance.graphiteFace : appearance.isLight ? IslandAppearance.lightFace : .black)
+        // The shoulders carry the same background opacity as the island they belong to.
+        let fill = face.withAlphaComponent(CGFloat(model.backgroundOpacity))
         let rim = appearance.rim(glassVisible: false)
         let shoulders = decoration ?? IslandDecorationPanel()
         if decoration == nil {
@@ -342,6 +346,14 @@ final class PanelController: NSObject {
 
     // MARK: Free Move
 
+    /// Where a dragged bar may go in Free Move: the visible area, extended up
+    /// to the screen's top edge so the bar can dock beside the menu bar's
+    /// middle. The Dock keeps the bottom to itself.
+    private func moveArea(_ screen: NSScreen) -> CGRect {
+        let visible = screen.visibleFrame, frame = screen.frame
+        return CGRect(x: visible.minX, y: visible.minY, width: visible.width, height: frame.maxY - visible.minY)
+    }
+
     /// Collapses the island in place and lets the pointer carry the bar until
     /// it is placed or cancelled.
     private func beginMove(grab: CGPoint) {
@@ -359,18 +371,19 @@ final class PanelController: NSObject {
         guard model.canMoveIsland else { cancelMove(); return }
         let screen = NSScreen.screens.first { $0.frame.contains(cursor) } ?? move.screen
         if screen != move.screen { move.screen = screen; move.edge = .free }
-        let visible = screen.visibleFrame
+        let visible = screen.visibleFrame, area = moveArea(screen)
         let raw = CGRect(x: cursor.x - move.grab.x * move.size.width, y: cursor.y - (1 - move.grab.y) * move.size.height,
             width: move.size.width, height: move.size.height)
-        move.edge = IslandGeometry.snapEdge(visible: visible, bar: raw, previous: move.edge)
-        let placement = IslandGeometry.placement(edge: move.edge, visible: visible, bar: raw)
+        move.edge = IslandGeometry.snapEdge(visible: area, bar: raw, previous: move.edge)
+        let placement = IslandGeometry.placement(edge: move.edge, visible: area, bar: raw)
         move.placement = placement
         self.move = move
         stopMotion()
-        apply(.resting(at: IslandGeometry.windowFrame(IslandGeometry.clamp(raw, to: visible), anchor: anchor),
+        apply(.resting(at: IslandGeometry.windowFrame(IslandGeometry.clamp(raw, to: area), anchor: anchor),
             expanded: false, hasBlackHeader: false))
         if move.edge == .free { snapPreview?.orderOut(nil); return }
-        let target = IslandGeometry.windowFrame(IslandGeometry.collapsedFrame(placement, visible: visible,
+        let target = IslandGeometry.windowFrame(IslandGeometry.collapsedFrame(placement,
+            visible: placement.vertical ? visible : area,
             size: placement.vertical ? stripSize : headerSize), anchor: anchor)
         let preview = snapPreview ?? SnapPreviewPanel()
         snapPreview = preview
@@ -487,7 +500,10 @@ private final class IslandDecorationPanel: NSPanel {
         let margin = radius + 2
         let frame = island.insetBy(dx: -margin, dy: -margin)
         let shell = CGRect(x: margin, y: margin, width: island.width, height: island.height)
-        let next = IslandShoulderView.Drawing(shell: shell, side: side, radius: radius, fill: fill, rim: rim, rimWidth: rimWidth)
+        // The fill tucks under the island to hide the seam between the two windows; a
+        // translucent fill would show that tuck as a darker strip, so it stops at the edge.
+        let next = IslandShoulderView.Drawing(shell: shell, side: side, radius: radius, fill: fill, rim: rim, rimWidth: rimWidth,
+                                              seam: fill.alphaComponent >= 1 ? 1.5 : 0)
         if shoulders.drawing != next { shoulders.drawing = next; shoulders.needsDisplay = true }
         if self.frame != frame { setFrame(frame, display: false) }
         if !isVisible { orderFront(nil) }
@@ -502,6 +518,8 @@ private final class IslandShoulderView: NSView {
         var fill: NSColor
         var rim: NSColor?
         var rimWidth: CGFloat
+        /// How far the fill reaches under the island; none when the fill is translucent.
+        var seam: CGFloat
     }
     var drawing: Drawing?
     override var isFlipped: Bool { true }
@@ -509,7 +527,7 @@ private final class IslandShoulderView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let drawing, let context = NSGraphicsContext.current?.cgContext else { return }
-        let (fills, curves) = Self.shoulders(drawing.shell, side: drawing.side, radius: drawing.radius)
+        let (fills, curves) = Self.shoulders(drawing.shell, side: drawing.side, radius: drawing.radius, seam: drawing.seam)
         context.addPath(fills); context.setFillColor(drawing.fill.cgColor); context.fillPath()
         if let rim = drawing.rim, drawing.rimWidth > 0 {
             context.addPath(curves); context.setStrokeColor(rim.cgColor); context.setLineWidth(drawing.rimWidth); context.strokePath()
@@ -518,8 +536,8 @@ private final class IslandShoulderView: NSView {
 
     /// Two quarter circles of `radius` at the island's ends against `side`,
     /// in this flipped view: the screen edge runs along the island's outer side.
-    static func shoulders(_ shell: CGRect, side: IslandFreeSides, radius r: CGFloat) -> (CGPath, CGPath) {
-        let fills = CGMutablePath(), curves = CGMutablePath(), seam: CGFloat = 1.5
+    static func shoulders(_ shell: CGRect, side: IslandFreeSides, radius r: CGFloat, seam: CGFloat) -> (CGPath, CGPath) {
+        let fills = CGMutablePath(), curves = CGMutablePath()
         func fillet(corner: CGPoint, outer: CGPoint, inner: CGPoint, center: CGPoint, from: CGFloat, to: CGFloat, clockwise: Bool, overlap: CGRect) {
             fills.move(to: corner); fills.addLine(to: outer)
             fills.addArc(center: center, radius: r, startAngle: from, endAngle: to, clockwise: clockwise)

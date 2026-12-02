@@ -52,6 +52,14 @@ final class ActivityNavigationStateTests: XCTestCase {
         XCTAssertFalse(inbox.isUnread(parent)); XCTAssertFalse(inbox.isUnread(child)); XCTAssertTrue(inbox.isUnread(other))
         XCTAssertEqual(rows, [other])
     }
+    func testAnAcknowledgedClickClearsTheEndingLikeAnOpen() throws {
+        let activity = row(); var rows = [activity], inbox = self.inbox(rows), state = ActivityNavigationState()
+        let operation = try XCTUnwrap(state.begin(activity: activity, target: activity, version: 1, activities: rows, inbox: inbox, active: true))
+        let result = state.complete(operation, outcome: .acknowledged, version: 1, active: true, activities: &rows, inbox: &inbox, now: 100)
+        XCTAssertTrue(result?.accepted == true)
+        XCTAssertEqual(result?.removed.map(\.id), [activity.id]); XCTAssertFalse(inbox.isUnread(activity)); XCTAssertEqual(rows, [])
+        XCTAssertNil(state.failure)
+    }
     func testNewEndingAndChangedReaderScopeRejectAnOldAcknowledgment() throws {
         let first = row(); var rows = [first], inbox = self.inbox(rows), state = ActivityNavigationState()
         let operation = try XCTUnwrap(state.begin(activity: first, target: first, version: 1, activities: rows, inbox: inbox, active: true))

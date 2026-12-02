@@ -27,6 +27,20 @@ final class CompactBarPresentationTests: XCTestCase {
             providers: [.codex], context: input)
         XCTAssertEqual(CompactBarPresentation.project(typed, layout: layout), CompactBarPresentation.project(serialized))
     }
+    func testAllowanceShowsTheMoneyLeftInsteadOfAPercent() throws {
+        let allowance = QuotaAllowance(used: 2029.86, limit: 4000)
+        let snapshot = QuotaSnapshot(buckets: [.allowance(allowance, id: "codex")], capturedAt: now, accountScope: nil, resetCredits: nil)
+        let value = try XCTUnwrap(CompactBarPresentation.project(.init(language: "en", providers: [.codex], context: context(snapshot: snapshot))))
+        let quota = try component("quota", in: value)
+        let entry = try XCTUnwrap(quota.entries.first)
+        XCTAssertEqual(entry.text, "1.9k$"); XCTAssertEqual(entry.stripText, "1.9"); XCTAssertEqual(entry.stripUnit, "k$")
+        XCTAssertFalse(entry.text.contains("%"), "A relay allowance is money, not a share of a window")
+        XCTAssertEqual(try XCTUnwrap(value.rings.first?.remaining), 49.25, accuracy: 0.01)
+        XCTAssertNil(value.rings.first?.time, "No cycle means no pace tick")
+        XCTAssertEqual(try component("timeRemaining", in: value).entries.first?.text, "—")
+        let failed = try XCTUnwrap(CompactBarPresentation.project(.init(language: "en", providers: [.codex], context: context(snapshot: snapshot, failed: true))))
+        XCTAssertTrue(try XCTUnwrap(component("quota", in: failed).entries.first?.dimmed), "A failed read keeps the last amount, dimmed")
+    }
     func testMigrationAndKeyboardCommandsKeepUnavailableComponentsInTheirSavedLane() throws {
         let legacy = #"{"version":6,"leading":["quotaGauge","firstOutput","tps"],"trailing":["sshWarning"]}"#
         var request = CompactBarPresentation.Request(layout: legacy, language: "en", providers: [])

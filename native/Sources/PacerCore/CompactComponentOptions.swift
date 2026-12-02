@@ -137,15 +137,17 @@ public struct CompactComponentOptions: Codable, Equatable, Sendable {
 }
 
 /// The collapsed bar's size. Every metric scales from the standard bar, so the
-/// four steps keep the same proportions. A Mac notch fixes the height of a bar
-/// attached to it, so the size cannot change there.
+/// five steps keep the same proportions. `mini` brings the bar closest to a
+/// 24-point menu bar on a Mac without a notch. A Mac notch fixes the height of
+/// a bar attached to it, so the size cannot change there.
 public enum CompactBarSize: String, Codable, CaseIterable, Sendable {
-    case small, standard, large, extraLarge
+    case mini, small, standard, large, extraLarge
 
     public static let defaultsKey = "compactBarSize"
 
     public var scale: Double {
         switch self {
+        case .mini: 28.0 / 36
         case .small: 32.0 / 36
         case .standard: 1
         case .large: 42.0 / 36

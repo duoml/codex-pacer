@@ -104,7 +104,7 @@ struct QuotaDashboardView: View {
             case .classicRings: ClassicQuotaDashboardView(model: model, providers: providers, slots: layout.slots)
             case .splitSingle:
                 if let slot = layout.slots.first {
-                    if slot.period == nil { accountCredits(slot, size: 104, details: true) }
+                    if slot.period == nil { whole(slot, size: 104, details: true) }
                     else { single(slot.provider) }
                 }
             case .splitRings: rings(layout.slots)
@@ -130,7 +130,8 @@ struct QuotaDashboardView: View {
         return VStack(spacing: 6) {
             HStack(spacing: 20) {
                 ring
-                if main.resetsAt != nil || fiveHour?.resetsAt != nil {
+                // An allowance has no clock, so its details say what was used and granted.
+                if main.allowance != nil || main.resetsAt != nil || fiveHour?.resetsAt != nil {
                     QuotaDashboardDetailsView(quota: main, fiveHourQuota: ring.showsSplitRing ? fiveHour : nil, now: model.now)
                 }
             }
@@ -141,17 +142,38 @@ struct QuotaDashboardView: View {
 
     private func rings(_ slots: [QuotaDashboardPresentation.Slot]) -> some View {
         QuotaDialRow(slots: slots) { slot in
-            if slot.period == nil { accountCredits(slot, size: 104) }
-            else if slot.provider == .deepseek { DeepSeekDialCell(model: model, size: 104) } else {
-                let (main, fiveHour) = gauge(slot.provider)
-                VStack(spacing: 6) {
-                    QuotaDashboardRingView(quota: main, fiveHourQuota: fiveHour, providerHelp: providerHelp(slot.provider), now: model.now)
-                    QuotaProviderStatusView(model: model, provider: slot.provider)
-                    // Codex alone shows it on the title row instead.
-                    if slot.provider == .codex, providers.count > 1 { CodexResetCapsule(model: model, alternates: true) }
-                }.frame(maxWidth: .infinity, alignment: .top)
+            // In a row of dials every service gets the same width: a relay allowance is a
+            // ring like any other here, and its used / limit / left lines belong to the
+            // lone-service layout, where there is room beside the ring.
+            if slot.period == nil, !QuotaDashboardPresentation.isAllowance(provider: slot.provider, snapshot: model.providerQuota(slot.provider)) {
+                accountCredits(slot, size: 104)
+            } else if slot.provider == .deepseek {
+                DeepSeekDialCell(model: model, size: 104)
+            } else {
+                dial(slot.provider)
             }
         }.padding(.bottom, 4)
+    }
+
+    /// One service's ring in a row of dials: the ring, its status line and, for Codex, its reset capsule.
+    private func dial(_ provider: AgentProvider) -> some View {
+        let (main, fiveHour) = gauge(provider)
+        return VStack(spacing: 6) {
+            QuotaDashboardRingView(quota: main, fiveHourQuota: fiveHour, providerHelp: providerHelp(provider), now: model.now)
+            QuotaProviderStatusView(model: model, provider: provider)
+            // Codex alone shows it on the title row instead.
+            if provider == .codex, providers.count > 1 { CodexResetCapsule(model: model, alternates: true) }
+        }.frame(maxWidth: .infinity, alignment: .top)
+    }
+
+    /// The lone service's slot: a relay allowance draws its ring with the
+    /// lines beside it, an account's credits draw their own card.
+    @ViewBuilder private func whole(_ slot: QuotaDashboardPresentation.Slot, size: CGFloat, details: Bool = false) -> some View {
+        if QuotaDashboardPresentation.isAllowance(provider: slot.provider, snapshot: model.providerQuota(slot.provider)) {
+            single(slot.provider)
+        } else {
+            accountCredits(slot, size: size, details: details)
+        }
     }
 
     @ViewBuilder private func accountCredits(_ slot: QuotaDashboardPresentation.Slot, size: CGFloat, details: Bool = false) -> some View {
@@ -263,6 +285,8 @@ struct QuotaRingReading {
     var resetDate: String { reading.resetDate }
     var detailsHelp: String { reading.splitHelp }
     var accessibilityLabel: String { reading.accessibilityLabel }
+    /// The relay allowance this reading stands for, when it is not a timed window.
+    var allowance: QuotaAllowance? { reading.allowance }
 }
 
 struct QuotaDashboardRingView: View {
@@ -282,7 +306,7 @@ struct QuotaDashboardRingView: View {
     private var detailsHelp: String {
         var readings = [weekly]
         if showsSplitRing, let fiveHourQuota { readings.insert(QuotaRingReading(quota: fiveHourQuota, now: now), at: 0) }
-        return (readings.map { $0.quota.period.rawValue + "\n" + $0.detailsHelp } + [providerHelp]).joined(separator: "\n\n")
+        return (readings.map { ($0.allowance == nil ? $0.quota.period.rawValue + "\n" : "") + $0.detailsHelp } + [providerHelp]).joined(separator: "\n\n")
     }
 
     var body: some View {
@@ -303,13 +327,15 @@ struct QuotaDashboardRingView: View {
                     }.accessibilityElement(children: .ignore).accessibilityLabel(weekly.accessibilityLabel)
                 } else {
                     QuotaRingGauge(reading: weekly, geometry: .gauge)
-                    QuotaRingValue(reading: weekly, size: 24, showsPeriod: false).frame(maxWidth: 76).offset(y: -4)
-                    // The period sits in the opening, level with the arc's ends.
-                    Text(quota.period.rawValue).font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(weekly.pressing ? PacerPalette.attention : PacerPalette.secondary)
-                        .position(x: Self.diameter / 2, y: Self.diameter * 0.91)
-                        .opacity(weekly.stale ? 0.55 : 1)
-                        .accessibilityHidden(true)
+                    QuotaRingValue(reading: weekly, size: weekly.allowance == nil ? 24 : 15, showsPeriod: false).frame(maxWidth: 76).offset(y: -4)
+                    // The period sits in the opening, level with the arc's ends. An allowance has none to name.
+                    if weekly.allowance == nil {
+                        Text(quota.period.rawValue).font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(weekly.pressing ? PacerPalette.attention : PacerPalette.secondary)
+                            .position(x: Self.diameter / 2, y: Self.diameter * 0.91)
+                            .opacity(weekly.stale ? 0.55 : 1)
+                            .accessibilityHidden(true)
+                    }
                 }
             }
             .frame(width: Self.diameter, height: Self.diameter)
@@ -395,10 +421,16 @@ private struct QuotaRingValue: View {
                     Text(reading.quota.period.rawValue).font(.system(size: 9, weight: .medium)).foregroundStyle(reading.labelColor)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 1) {
-                    Text(reading.valueText).font(.system(size: size, weight: .semibold, design: .rounded))
-                        .foregroundStyle(reading.valueColor)
-                    if reading.fraction != nil {
-                        Text("%").font(.system(size: 9, weight: .semibold, design: .rounded)).foregroundStyle(PacerPalette.secondary)
+                    if let allowance = reading.allowance {
+                        // No percent for an allowance: the ring says how much is left in money.
+                        Text(allowance.text(allowance.remaining, compact: true)).font(.system(size: size, weight: .semibold, design: .rounded))
+                            .foregroundStyle(reading.valueColor).lineLimit(1).minimumScaleFactor(0.7)
+                    } else {
+                        Text(reading.valueText).font(.system(size: size, weight: .semibold, design: .rounded))
+                            .foregroundStyle(reading.valueColor)
+                        if reading.fraction != nil {
+                            Text("%").font(.system(size: 9, weight: .semibold, design: .rounded)).foregroundStyle(PacerPalette.secondary)
+                        }
                     }
                 }
             }.frame(height: size + 2).monospacedDigit()
@@ -417,7 +449,7 @@ private struct QuotaRingValue: View {
 
 /// Pace, reset moment and forecast beside a single service's ring. With 5h the
 /// two groups face the upper and lower arcs; a weekly-only account gets rows.
-private struct QuotaDashboardDetailsView: View {
+struct QuotaDashboardDetailsView: View {
     let quota: QuotaDashboardQuota
     let fiveHourQuota: QuotaDashboardQuota?
     let now: Date
@@ -425,7 +457,18 @@ private struct QuotaDashboardDetailsView: View {
     var body: some View {
         let weekly = QuotaRingReading(quota: quota, now: now)
         Group {
-            if let fiveHourQuota {
+            if let allowance = weekly.allowance {
+                // No pace, reset or forecast without a cycle: what was used, what was granted, what is left.
+                VStack(spacing: 0) {
+                    row(L10n.text("dashboard.allowance_used")) { amount(allowance.text(allowance.used), attention: weekly.pressing && allowance.remaining <= 0) }
+                    Rectangle().fill(PacerPalette.hairline).frame(height: 1)
+                    row(L10n.text("dashboard.allowance_limit")) { amount(allowance.text(allowance.limit), attention: false) }
+                    Rectangle().fill(PacerPalette.hairline).frame(height: 1)
+                    row(L10n.text("dashboard.allowance_remaining")) { amount(allowance.text(allowance.remaining), attention: weekly.pressing) }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityHint(weekly.detailsHelp)
+            } else if let fiveHourQuota {
                 VStack(alignment: .leading, spacing: 9) {
                     if fiveHourQuota.resetsAt != nil {
                         QuotaPeriodDetailView(reading: QuotaRingReading(quota: fiveHourQuota, now: now))
@@ -466,6 +509,10 @@ private struct QuotaDashboardDetailsView: View {
             Spacer(minLength: 6)
             value()
         }.frame(height: 26)
+    }
+
+    private func amount(_ text: String, attention: Bool) -> some View {
+        Text(text).font(.system(size: 11, weight: .medium)).foregroundStyle(attention ? PacerPalette.attention : PacerPalette.primary)
     }
 }
 

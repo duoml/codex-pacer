@@ -128,7 +128,7 @@ Turn on **Claude calls Codex** in **Settings → Collaboration**, then just ask 
 
 ## Put it anywhere, make it yours
 
-Keep it at the top center of the screen, or drag it anywhere and let it snap to an edge. Open it on hover or with a click. Choose black, graphite or Liquid Glass, one of four sizes, and what the collapsed bar shows. Each display remembers its own place.
+Keep it at the top center of the screen, or drag it anywhere and let it snap to an edge. Open it on hover or with a click. Choose black, graphite or Liquid Glass, one of five sizes, how opaque its background is, and what the collapsed bar shows. Each display remembers its own place.
 
 <img src="docs/assets/readme-forms.png" width="100%" alt="The collapsed bar floating over a window, snapped to the side of the screen, and snapped to the bottom">
 

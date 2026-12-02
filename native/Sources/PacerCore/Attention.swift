@@ -1,7 +1,7 @@
 import Foundation
 
 public struct IslandNotice: Equatable, Sendable, Identifiable {
-    public enum Kind: String, Sendable { case lowQuota, waitingForInput, completed, interrupted }
+    public enum Kind: String, Sendable { case lowQuota, quotaRestored, waitingForInput, completed, interrupted }
     public let id: String
     public let kind: Kind
     public let title: String

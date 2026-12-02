@@ -33,9 +33,11 @@ package struct MacAntigravityLocalHost: AntigravityLocalHost {
         var path = [CChar](repeating: 0, count: 4096)
         guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return nil }
         let executable = URL(fileURLWithPath: String(cString: path))
-        guard executable.lastPathComponent.hasPrefix("language_server"),
-              executable.pathComponents.contains("Antigravity.app"),
-              trustedServer(pid), ownsListener(pid, port: httpPort) else { return nil }
+        // The app's server is language_server inside Antigravity.app; the command
+        // line's is the agy executable itself. Both carry Google's signature.
+        let fromApp = executable.lastPathComponent.hasPrefix("language_server") && executable.pathComponents.contains("Antigravity.app")
+        let fromCLI = executable.lastPathComponent == "agy"
+        guard fromApp || fromCLI, trustedServer(pid), ownsListener(pid, port: httpPort) else { return nil }
         return identity(pid, info)
     }
 

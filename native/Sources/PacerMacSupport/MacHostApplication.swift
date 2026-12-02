@@ -33,9 +33,14 @@ public struct MacHostApplication: Equatable, Sendable {
         return MacHostApplication(bundleIdentifier: identifier, bundleURL: url,
                                      name: name.hasSuffix(".app") ? String(name.dropLast(4)) : name)
     }
-    /// Brings the host forward, launching it again if it quit. Which of its
-    /// windows shows the session is not verified.
-    @MainActor public static func activate(_ host: MacHostApplication, provider: AgentProvider) async -> ActivityOpenOutcome {
+    /// Brings the host forward, launching it again if it quit. With the task's
+    /// own `process`, a terminal that scripts its surfaces (Ghostty) is asked
+    /// for the very tab and split its shell runs in first; which window any
+    /// other host shows is not verified.
+    @MainActor public static func activate(_ host: MacHostApplication, provider: AgentProvider, process: pid_t? = nil) async -> ActivityOpenOutcome {
+        if host.bundleIdentifier == GhosttyScripting.bundleIdentifier, let process,
+           let terminal = await MacCLIHostApplication.terminalDevice(of: process),
+           await GhosttyScripting.focus(terminal: terminal) { return .openedConversation }
         let installed = FileManager.default.fileExists(atPath: host.bundleURL.path) ? host.bundleURL
             : NSWorkspace.shared.urlForApplication(withBundleIdentifier: host.bundleIdentifier)
         guard let application = installed else { return .failed(L10n.text("activity.host_app_missing", host.name)) }

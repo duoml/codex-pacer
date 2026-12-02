@@ -23,14 +23,24 @@ struct ClassicQuotaDashboardView: View {
         VStack(alignment: .leading, spacing: 12) {
             QuotaDialRow(slots: slots) { slot in
                 if slot.provider == .deepseek { DeepSeekDialCell(model: model, size: 88) }
-                else if let period = slot.period {
+                else if let period = slot.period ?? allowancePeriod(slot) {
+                    // A relay allowance has no period; its one window stands for any.
+                    let allowance = slot.period == nil
+                    let quota = model.dashboardQuota(provider: slot.provider, period: period)
                     VStack(spacing: 6) {
-                        ClassicQuotaDashboardRingView(quota: model.dashboardQuota(provider: slot.provider, period: period),
-                            title: slot.title, identifiesProvider: slot.identifiesProvider,
-                            providerHelp: providerHelp(slot.provider, period: period), now: model.now)
+                        if allowance, slots.count == 1, model.panelOptions.quotaDetails {
+                            HStack(spacing: 20) {
+                                ClassicQuotaDashboardRingView(quota: quota, title: slot.title, identifiesProvider: true,
+                                    providerHelp: providerHelp(slot.provider, period: period), now: model.now)
+                                QuotaDashboardDetailsView(quota: quota, fiveHourQuota: nil, now: model.now)
+                            }.padding(.horizontal, IslandMetrics.rowInset)
+                        } else {
+                            ClassicQuotaDashboardRingView(quota: quota, title: slot.title, identifiesProvider: slot.identifiesProvider,
+                                providerHelp: providerHelp(slot.provider, period: period), now: model.now)
+                        }
                         if slot.identifiesProvider {
                             // A service limited to one window names no other.
-                            if model.panelOptions.periods(for: slot.provider) == .both {
+                            if !allowance, model.panelOptions.periods(for: slot.provider) == .both {
                                 ClassicQuotaOtherPeriodView(quota: model.dashboardQuota(provider: slot.provider,
                                     period: period == .fiveHour ? .weekly : .fiveHour), now: model.now)
                             }
@@ -52,6 +62,11 @@ struct ClassicQuotaDashboardView: View {
                     .frame(maxWidth: .infinity)
             }
         }.padding(.bottom, 4)
+    }
+
+    /// The period a slot without one is drawn under, when its service shows a relay allowance.
+    private func allowancePeriod(_ slot: ClassicQuotaDashboardSlot) -> QuotaDashboardPresentation.Period? {
+        QuotaDashboardPresentation.isAllowance(provider: slot.provider, snapshot: model.providerQuota(slot.provider)) ? .weekly : nil
     }
 
     private func providerHelp(_ provider: AgentProvider, period: QuotaDashboardPeriod) -> String {
@@ -99,6 +114,12 @@ struct ClassicQuotaDashboardRingView: View {
                         paceTick(at: time / 100)
                     }
                     VStack(spacing: 2) {
+                        // An allowance is money, not a share of a window.
+                        if let allowance = reading.allowance {
+                            Text(allowance.text(allowance.remaining, compact: true))
+                                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                                .foregroundStyle(PacerPalette.primary).lineLimit(1).minimumScaleFactor(0.7)
+                        } else {
                         HStack(alignment: .firstTextBaseline, spacing: 1) {
                             Text(reading.valueText)
                                 .font(.system(size: 24, weight: .semibold, design: .rounded))
@@ -107,6 +128,7 @@ struct ClassicQuotaDashboardRingView: View {
                                 Text("%").font(.system(size: 11, weight: .semibold, design: .rounded)).foregroundStyle(PacerPalette.secondary)
                             }
                         }.monospacedDigit()
+                        }
                         if quota.window?.resetsAt != nil {
                             Text(countdown).font(.system(size: 10, weight: .medium)).monospacedDigit()
                                 .foregroundStyle(PacerPalette.tertiary)
@@ -122,7 +144,7 @@ struct ClassicQuotaDashboardRingView: View {
                 if identifiesProvider { ProviderAppIcon(provider: quota.provider, size: 13) }
                 Text(title).font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(identifiesProvider ? PacerPalette.primary : PacerPalette.secondary)
-                if identifiesProvider {
+                if identifiesProvider, reading.allowance == nil {
                     // Without a period switch, the ring names its own window.
                     Text(quota.period.rawValue).font(.system(size: 10, weight: .medium)).foregroundStyle(PacerPalette.tertiary)
                 }

@@ -271,7 +271,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         model = IslandModel(demo: demoArguments.contains("--demo") || demoArguments.contains("--demo-antigravity"),
                             initiallyExpanded: demoArguments.contains("--expanded"), demoArguments: demoArguments)
         model.makeClaudeCloudMonitor = { PacerMain.makeClaudeCloudMonitor() }
-        updater = AppUpdater(enabled: !model.isDemo)
+        // Personal build: Sparkle is never started, so an official release can never replace the modified app.
+        updater = AppUpdater(enabled: false)
         panel = PanelController(model: model)
         reopenObserver = DistributedNotificationCenter.default().addObserver(forName: showExistingIsland,
             object: nil, queue: .main) { [weak self] _ in
@@ -330,6 +331,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         applicationMenu.addItem(quitItem)
         applicationItem.submenu = applicationMenu
         mainMenu.addItem(applicationItem)
+        // Text fields in Settings copy and paste through the Edit menu's items;
+        // without it ⌘V and the rest reach no responder.
+        mainMenu.addItem(EditMenu.item())
         let fileItem = NSMenuItem(title: L10n.text("common.file_menu"), action: nil, keyEquivalent: "")
         let fileMenu = NSMenu(title: L10n.text("common.file_menu"))
         let closeItem = NSMenuItem(title: L10n.text("common.close_window"),
@@ -430,6 +434,25 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 return .openedApplication
             }
             return showDemoDestination(title: L10n.text("demo.chat_title")) { DemoConversationView(activity: activity, onReturn: $0) }
+        }
+        if activity.provider == .opencode || activity.provider == .antigravityCLI {
+            // A command line in a terminal: first the very tab its process runs in, when the
+            // terminal scripts its surfaces; otherwise the app above any such process.
+            // A finished task has no process left to return to, so its click counts as having seen it.
+            if activity.phase == .completed || activity.phase == .interrupted { model.close(); return .acknowledged }
+            let executable = activity.provider == .opencode ? "opencode" : "agy"
+            let folder = activity.provider == .opencode && activity.project != activity.provider.displayName ? activity.project : nil
+            if let process = await MacCLIHostApplication.process(executable: executable, folder: folder),
+               let terminal = await MacCLIHostApplication.terminalDevice(of: process),
+               await GhosttyScripting.focus(terminal: terminal) {
+                model.close()
+                return .openedConversation
+            }
+            guard let host = await MacCLIHostApplication.host(executables: [executable]) else {
+                return .failed(L10n.text("activity.host_app_missing", activity.provider.displayName))
+            }
+            model.close()
+            return await HostApplication.activate(host, provider: activity.provider)
         }
         if activity.provider.opensApplicationForTasks {
             guard await MacLocalHarnessApplication.openApplication(provider: activity.provider) else { return .failed(L10n.text("activity.open_failed")) }

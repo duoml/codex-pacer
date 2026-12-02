@@ -83,7 +83,9 @@ struct IslandFreeSides: OptionSet, Hashable {
 /// light, so a fixed dark wash keeps the island's light text legible: about
 /// 3:1 for secondary text over a white page, more with Increase Contrast.
 /// Light glass washes the same material light instead, under dark text.
-/// Reduce Transparency shows the solid surface.
+/// `opacity` is the user's background opacity: it fades the solid faces, and
+/// thins the glass wash, since the system material itself cannot be faded.
+/// The system's Reduce Transparency setting is not followed.
 struct IslandSurface: ViewModifier {
     let appearance: IslandAppearance
     let attached: Bool
@@ -97,7 +99,8 @@ struct IslandSurface: ViewModifier {
     /// material, with no rim, so it reads as one with the camera housing. It
     /// fades as the bar opens.
     var notchBlack: Double = 0
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    /// The background's opacity from Settings, 1 unless the user chose less.
+    var opacity: Double = 1
     @Environment(\.colorSchemeContrast) private var contrast
 
     static func corners(collapsedRadius: CGFloat, fraction: Double, attached: Bool, flatEdge: IslandPlacement.Edge?) -> IslandCorners {
@@ -114,7 +117,8 @@ struct IslandSurface: ViewModifier {
         return UnevenRoundedRectangle(topLeadingRadius: corners.topLeft, bottomLeadingRadius: corners.bottomLeft,
             bottomTrailingRadius: corners.bottomRight, topTrailingRadius: corners.topRight)
     }
-    private var glassVisible: Bool { appearance.isGlass && !reduceTransparency && IslandAppearance.supportsLiquidGlass }
+    private var glassVisible: Bool { appearance.isGlass && IslandAppearance.supportsLiquidGlass }
+    private var backgroundOpacity: Double { IslandBackgroundOpacity.clamped(opacity) }
 
     func body(content: Content) -> some View {
         let rim = appearance.rim(glassVisible: glassVisible), sides = IslandFreeSides(attached: attached, flatEdge: flatEdge)
@@ -144,8 +148,8 @@ struct IslandSurface: ViewModifier {
         if glassVisible {
             if #available(macOS 26.0, *) {
                 shape.fill(appearance.isLight
-                    ? Color(red: 246 / 255, green: 246 / 255, blue: 248 / 255).opacity(contrast == .increased ? 0.85 : 0.62)
-                    : Color.black.opacity(contrast == .increased ? 0.75 : 0.55))
+                    ? Color(red: 246 / 255, green: 246 / 255, blue: 248 / 255).opacity((contrast == .increased ? 0.85 : 0.62) * backgroundOpacity)
+                    : Color.black.opacity((contrast == .increased ? 0.75 : 0.55) * backgroundOpacity))
                     .glassEffect(.regular, in: shape)
             } else { solid }
         } else { solid }
@@ -153,9 +157,12 @@ struct IslandSurface: ViewModifier {
 
     /// Pure Black is true black, so the bar meets the hardware notch without a
     /// seam. Light glass without the system material keeps a light face, so its
-    /// dark ink stays readable.
+    /// dark ink stays readable. A lower background opacity fades the face.
+    private var face: Color {
+        appearance == .graphite ? IslandAppearance.graphiteFace : appearance.isLight ? IslandAppearance.lightFace : .black
+    }
     private var solid: some View {
-        shape.fill(appearance == .graphite ? IslandAppearance.graphiteFace : appearance.isLight ? IslandAppearance.lightFace : Color.black)
+        shape.fill(face.opacity(backgroundOpacity))
     }
 }
 

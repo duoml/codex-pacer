@@ -36,6 +36,20 @@ public struct HarnessUsage: Codable, Equatable, Sendable {
     public let measuredAt: Date
     /// Credits charged on each of the last seven local days, oldest first.
     public var daily: [HarnessDailyAmount]? = nil
+    /// What the module's own records show for today, when its service sells no allowance.
+    public var today: HarnessTokenUsage? = nil
+}
+
+/// Today's tokens and estimated cost as a module records them itself.
+public struct HarnessTokenUsage: Codable, Equatable, Sendable {
+    public let input: Int
+    public let output: Int
+    public let reasoning: Int
+    /// The module's own estimate at list prices, in its currency; nil when it records none.
+    public let estimatedCost: Double?
+    public init(input: Int, output: Int, reasoning: Int, estimatedCost: Double?) {
+        self.input = input; self.output = output; self.reasoning = reasoning; self.estimatedCost = estimatedCost
+    }
 }
 
 public struct HarnessDailyAmount: Codable, Equatable, Sendable {
@@ -167,15 +181,41 @@ package struct LocalHarnessDefinition: Sendable {
 
 package enum HarnessPlatform: Sendable, Hashable { case windows, macOS }
 
+/// Where the program behind a session is running, as the host's process table
+/// shows it. A session's folder is the directory its records name.
+package struct LocalSessionProcess: Sendable, Equatable {
+    public enum Presence: Sendable, Equatable {
+        /// A process that owns a terminal works in the session's folder.
+        case terminal
+        /// Processes work in the folder, but none owns a terminal: something else,
+        /// such as another coding agent, started the session in the background.
+        case background
+        /// No such process works in the folder.
+        case absent
+    }
+    package let presence: Presence
+    /// Whether any such process owns a terminal anywhere, for a folder the
+    /// host could not match.
+    package let terminalElsewhere: Bool
+    package init(presence: Presence, terminalElsewhere: Bool = false) {
+        self.presence = presence; self.terminalElsewhere = terminalElsewhere
+    }
+}
+
 package struct LocalHarnessIO: Sendable {
     let files: any PlatformFileSystem
     let events: any ActivityFileEvents
     let now: @Sendable () -> Date
 
     let antigravity: (any AntigravityLocalHost)?
+    /// How `executable` is running in the folder at `directory`, read off the
+    /// host's process table; nil where the host cannot tell.
+    package let sessionProcess: (@Sendable (_ executable: String, _ directory: String?) async -> LocalSessionProcess)?
 
-    package init(files: any PlatformFileSystem, events: any ActivityFileEvents, antigravity: (any AntigravityLocalHost)? = nil, now: @escaping @Sendable () -> Date) {
+    package init(files: any PlatformFileSystem, events: any ActivityFileEvents, antigravity: (any AntigravityLocalHost)? = nil, now: @escaping @Sendable () -> Date,
+                 sessionProcess: (@Sendable (_ executable: String, _ directory: String?) async -> LocalSessionProcess)? = nil) {
         self.files = files; self.events = events; self.now = now; self.antigravity = antigravity
+        self.sessionProcess = sessionProcess
     }
 }
 
@@ -255,7 +295,8 @@ package struct LocalHarnessMonitors: Sendable {
         let id = definition.descriptor.id
         if let monitor = monitors[id] { return monitor }
         let events = HarnessWatchBudget.Events(provider: id, underlying: io.events, budget: budget)
-        let monitor = definition.makeMonitor(.init(files: io.files, events: events, antigravity: io.antigravity, now: io.now))
+        let monitor = definition.makeMonitor(.init(files: io.files, events: events, antigravity: io.antigravity, now: io.now,
+                                                  sessionProcess: io.sessionProcess))
         monitors[id] = monitor
         return monitor
     }

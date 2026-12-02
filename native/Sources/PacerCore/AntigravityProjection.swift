@@ -292,10 +292,11 @@ struct AntigravityProjection {
 
     static func project(_ row: AntigravityStore.Summary, trajectory: AntigravityStore.Trajectory?,
                         transcript: AntigravityTranscript, live: Enrichment, dependent: Bool, unconfirmedDependent: Bool, watermark: Date?,
-                        turnCache: inout Turn?, witnessed: String?, previous: SessionActivity?, dependentEnded: Date?, scope: String) -> Result {
+                        turnCache: inout Turn?, witnessed: String?, previous: SessionActivity?, dependentEnded: Date?, scope: String,
+                        provider: AgentProvider = .antigravity) -> Result {
         let updated = max(row.updated, live.updated ?? .distantPast)
         func session(_ stage: ActivityStage) -> SessionActivity {
-            var task = SessionActivity.observedSession(provider: .antigravity, session: row.id, stage: stage, at: updated)
+            var task = SessionActivity.observedSession(provider: provider, session: row.id, stage: stage, at: updated)
             task.updateParent(row.parent)
             task.applyObservedTitle(row.parent == nil ? row.title : nil, project: nil)
             task.subagentDisplay = live.child
@@ -372,8 +373,8 @@ struct AntigravityProjection {
                 at = waiting.transition ?? waiting.created ?? at
                 let identity = waiting.requestsProgressApproval ? [row.id, String(waiting.index)] : [turn, String(waiting.index), kind.rawValue]
                 pending = PendingAttentionRequest(id: CompletionDismissalStore.digest(identity),
-                    threadID: row.id, sourceHostID: nil, sourceName: AgentProvider.antigravity.displayName,
-                    kind: kind, detectedAt: at, provider: .antigravity, suppressesNotice: watermark.map { at <= $0 } ?? true)
+                    threadID: row.id, sourceHostID: nil, sourceName: provider.displayName,
+                    kind: kind, detectedAt: at, provider: provider, suppressesNotice: watermark.map { at <= $0 } ?? true)
                 pending?.requestsProgressApproval = waiting.requestsProgressApproval
                 state = .waiting(kind)
             } else if open.contains(where: { $0.type == 132 }) {

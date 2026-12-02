@@ -842,6 +842,39 @@ final class AntigravityTests: XCTestCase {
         await m.stop()
     }
 
+    /// `agy` writes the app's layout under its own folder; the module reads it under its own
+    /// name, without a quota dial or a progress ring.
+    func testTheCommandLineModuleReadsTheAppLayoutUnderItsOwnName() async throws {
+        let descriptor = try XCTUnwrap(HarnessRegistry.descriptor(for: .antigravityCLI))
+        XCTAssertFalse(descriptor.hasQuotaWindows); XCTAssertFalse(descriptor.hasTaskProgress)
+        XCTAssertFalse(descriptor.progressConnector); XCTAssertNil(descriptor.quotaGroups)
+        XCTAssertTrue(descriptor.id.opensApplicationForTasks, "No conversation link: its rows open the terminal")
+        XCTAssertNotNil(ProviderIcon.resource(for: .antigravityCLI), "It shows the Antigravity artwork")
+        let f = try Fixture(), updates = Updates()
+        var modules = LocalHarnessMonitors(platform: .macOS, io: f.io)
+        let m = modules.monitor(for: try XCTUnwrap(modules.definition(for: .antigravityCLI)))
+        try f.write([input, Step("RUN_COMMAND", "WAITING", 2, "permission")], state: "RUNNING", at: 3)
+        await m.start(home: f.home, policy: .collapsed) { await updates.receive($0) }
+        var snapshot = await updates.last
+        XCTAssertEqual(snapshot.status, .ready)
+        XCTAssertEqual(snapshot.activities.map(\.provider), [.antigravityCLI])
+        XCTAssertEqual(snapshot.activities.first?.phase, .waitingForInput)
+        XCTAssertEqual(snapshot.requests.map(\.provider), [.antigravityCLI])
+        XCTAssertEqual(snapshot.requests.first?.sourceName, AgentProvider.antigravityCLI.displayName)
+        try f.write([input, planner], state: "IDLE", at: 6)
+        await m.refresh(); snapshot = await updates.last
+        XCTAssertEqual(snapshot.activities.first?.phase, .completed)
+        XCTAssertEqual(snapshot.activities.first?.reasoningEffort, "high")
+        await m.stop()
+
+        let appUpdates = Updates(), app = try f.monitor()
+        await app.start(home: f.home, policy: .collapsed) { await appUpdates.receive($0) }
+        let appSnapshot = await appUpdates.last
+        XCTAssertEqual(appSnapshot.activities.map(\.provider), [.antigravity])
+        XCTAssertEqual(snapshot.scope, appSnapshot.scope, "The scope follows the folder, so the two never mix their rows")
+        await app.stop()
+    }
+
     func testMissingSchemaAndMismatchedTrajectory() async throws {
         let f = try Fixture(), m = try f.monitor(), updates = Updates()
         try f.write([input, planner], state: "IDLE", at: 6)
@@ -1273,6 +1306,48 @@ extension AntigravityTests {
         f.host.disconnect()
         await coordinator.refresh(expanded: true, force: true)
         state = await output.state; XCTAssertNil(state.snapshot); XCTAssertNil(state.error)
+    }
+
+    /// Both windows of both groups at one remaining share, resetting at `round` seconds past the epoch.
+    private func quotaRounds(remaining: Double, round: Int) throws -> Data {
+        func bucket(_ id: String, _ period: String) -> [String: Any] {
+            ["bucketId": id + "-" + period, "window": period, "remainingFraction": remaining, "resetTime": timestamp(round)]
+        }
+        return try JSONSerialization.data(withJSONObject: ["response": ["groups": [
+            ["buckets": [bucket("3p", "weekly"), bucket("3p", "5h")]],
+            ["buckets": [bucket("gemini", "5h"), bucket("gemini", "weekly")]]]]])
+    }
+
+    func testARefreshedWindowIsAnnouncedOnceAfterASilentBaseline() async throws {
+        let f = try Fixture(), client = AntigravityLocalClient(home: f.home, io: f.io), output = QuotaUpdates()
+        let generation = await client.discover()
+        let store = QuotaHistoryStore(directory: f.home.appendingPathComponent("pacer-history"))
+        let credential = DeepSeekHistoryCredential(loadSalt: { Data(repeating: 7, count: 32) }, saveSalt: { _ in })
+        let coordinator = AntigravityQuotaCoordinator(client: client, session: try XCTUnwrap(generation), home: f.home,
+            credential: credential, history: store, now: { epoch }) { await output.receive($0, $1) }
+        func read(_ remaining: Double, round: Int) async throws {
+            f.host.respond("RetrieveUserQuotaSummary", with: try quotaRounds(remaining: remaining, round: round))
+            await coordinator.refresh(expanded: true, force: true)
+        }
+        func recovered() async -> [IslandNotice] { await output.notices.filter { $0.kind == .quotaRestored } }
+        f.host.respond("GetUserStatus", with: syntheticAccount("account-a"))
+        try await read(0.12, round: 300)
+        let baseline = await recovered()
+        XCTAssertTrue(baseline.isEmpty, "The first reading is a silent baseline")
+        try await read(0.08, round: 300)
+        try await read(1, round: 300 + 5 * 3600)
+        let notices = await recovered()
+        XCTAssertEqual(notices.count, 4, "Both windows of both groups refreshed")
+        XCTAssertEqual(Set(notices.map(\.id)).count, 4)
+        XCTAssertTrue(notices.allSatisfy { $0.title.hasPrefix("Antigravity · ") })
+        for group in AntigravityQuotaGroup.allCases { XCTAssertTrue(notices.contains { $0.detail.contains(group.name) }) }
+        try await read(1, round: 300 + 5 * 3600)
+        try await read(0.9, round: 300 + 5 * 3600)
+        let again = await recovered()
+        XCTAssertEqual(again.count, 4, "The same round again is not news")
+        try await read(1, round: 300 + 10 * 3600)
+        let plenty = await recovered()
+        XCTAssertEqual(plenty.count, 4, "A round that began with 90% left is not news")
     }
 }
 

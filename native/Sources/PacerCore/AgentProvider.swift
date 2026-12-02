@@ -15,6 +15,10 @@ public struct AgentProvider: RawRepresentable, Hashable, CaseIterable, Codable, 
     public static let antigravity = Self(registeredID: "antigravity")
     public static let workbuddy = Self(registeredID: "workbuddy")
     public static let workbuddyAI = Self(registeredID: "workbuddy-ai")
+    public static let zcode = Self(registeredID: "zcode")
+    public static let opencode = Self(registeredID: "opencode")
+    /// Antigravity's command line (`agy`), whose conversations live in their own folder.
+    public static let antigravityCLI = Self(registeredID: "antigravity-cli")
     public static var allCases: [Self] { HarnessRegistry.ids }
 
     public var id: String { rawValue }

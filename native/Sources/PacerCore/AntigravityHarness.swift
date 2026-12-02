@@ -10,6 +10,17 @@ enum AntigravityHarness {
         macApplicationNames: ["Antigravity"], macBundleIdentifiers: ["com.google.antigravity"], macTeamIdentifier: "EQHXZ8M8AV",
         installsProgressPlugin: true,
         makeMonitor: { AntigravityMonitor(io: $0) })
+
+    /// The `agy` command line: the same engine and file layout as the app, in its
+    /// own folder, with its own local server. No quota dial of its own (the app's
+    /// shows the same account) and no progress ring in this version.
+    static let cli = LocalHarnessDefinition(
+        descriptor: .init(id: .antigravityCLI, name: "Antigravity CLI", symbol: "a.circle",
+            brand: .init(dark: .init(0xA5CAFF), light: .init(0x285CAD), accentLift: 0.32, accentLuminance: 0.105),
+            hasRateDisplay: true),
+        platforms: [.macOS], home: ".gemini/antigravity-cli", detectsDataDirectory: true, dataFile: "conversation_summaries.db",
+        windowsExecutables: [],
+        makeMonitor: { AntigravityMonitor(io: $0, provider: .antigravityCLI) })
 }
 
 actor AntigravityMonitor: LocalHarnessMonitor, LocalHarnessQuotaSource {
@@ -83,8 +94,10 @@ actor AntigravityMonitor: LocalHarnessMonitor, LocalHarnessQuotaSource {
     private var pass: UInt64 = 0
     private var previous: HarnessActivity?
 
-    init(io: LocalHarnessIO, schedule: @escaping ActivityLogWatcher.Schedule = ActivityLogWatcher.dispatchAfter) {
-        self.io = io; self.schedule = schedule
+    private let provider: AgentProvider
+    init(io: LocalHarnessIO, schedule: @escaping ActivityLogWatcher.Schedule = ActivityLogWatcher.dispatchAfter,
+         provider: AgentProvider = .antigravity) {
+        self.io = io; self.schedule = schedule; self.provider = provider
     }
 
     func start(home: URL, policy: ActivityRefreshPolicy, publish: @escaping @Sendable (HarnessActivity) async -> Void) async {
@@ -306,7 +319,7 @@ actor AntigravityMonitor: LocalHarnessMonitor, LocalHarnessQuotaSource {
             let result = AntigravityProjection.project(row, trajectory: item.trajectory, transcript: item.transcript, live: item.metadata,
                 dependent: activeParents.contains(row.id), unconfirmedDependent: unconfirmedParents.contains(row.id),
                 watermark: item.gap ?? watermark, turnCache: &item.turn, witnessed: item.witnessed, previous: prior[row.id],
-                dependentEnded: childEnd[row.id], scope: scope)
+                dependentEnded: childEnd[row.id], scope: scope, provider: provider)
             if result.needsRecheck { disagreements.insert(row.id) }
             if [.running, .waitingForInput].contains(result.activity.phase) {
                 activeParents.formUnion(parents); item.witnessed = result.activity.turnID

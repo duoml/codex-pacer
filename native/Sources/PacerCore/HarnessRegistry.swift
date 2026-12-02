@@ -115,6 +115,16 @@ public enum HarnessRegistry {
 
     public static let legacyIDs = existing.map(\.id)
     package static let legacyIDSet = Set(legacyIDs)
+    /// Modules this personal build leaves out of every list, so the app never
+    /// offers them. They stay registered: their code and tests keep working.
+    public static let defaultHiddenIDs: Set<AgentProvider> = [.deepseek, .workbuddy, .workbuddyAI]
+    /// The hidden modules right now. The test run sets `PACER_SHOW_ALL_MODULES=1`,
+    /// so the upstream suites exercise those modules as the upstream app does.
+    public static var personalHiddenIDs: Set<AgentProvider> {
+        ProcessInfo.processInfo.environment["PACER_SHOW_ALL_MODULES"] == "1" ? [] : defaultHiddenIDs
+    }
+    /// The original modules this build shows, in registry order.
+    public static var shownLegacyIDs: [AgentProvider] { legacyIDs.filter { !personalHiddenIDs.contains($0) } }
     public static let descriptors = existing + localHarnesses.map(\.descriptor)
     package static let ids = descriptors.map(\.id)
     private static let order = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($0.element, $0.offset) })
@@ -130,5 +140,5 @@ public enum HarnessRegistry {
         return left == right ? a.rawValue < b.rawValue : left < right
     }
 
-    package static let localHarnesses: [LocalHarnessDefinition] = [WorkBuddyHarness.china, WorkBuddyHarness.international, AntigravityHarness.definition]
+    package static let localHarnesses: [LocalHarnessDefinition] = [WorkBuddyHarness.china, WorkBuddyHarness.international, AntigravityHarness.definition, ZCodeHarness.definition, OpenCodeHarness.definition, AntigravityHarness.cli]
 }

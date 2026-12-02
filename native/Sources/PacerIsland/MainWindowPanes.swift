@@ -78,6 +78,7 @@ struct OverviewPane: View {
         let options = model.panelOptions
         let wide = model.quotaProviders.filter { provider in
             guard HarnessRegistry.descriptor(for: provider)?.hasQuotaWindows == true, options.quotaDetails, options.periods(for: provider) == .both,
+                  !QuotaDashboardPresentation.isAllowance(provider: provider, snapshot: model.providerQuota(provider)),
                   let snapshot = model.providerQuota(provider) else { return false }
             return [QuotaDashboardPresentation.Period.fiveHour, .weekly].allSatisfy {
                 QuotaDashboardPresentation.window(provider: provider, snapshot: snapshot, period: $0) != nil
@@ -399,6 +400,9 @@ struct ProviderQuotaRow: View {
     }
 
     private var summary: String {
+        if let allowance = QuotaDashboardPresentation.allowance(provider: provider, snapshot: model.providerQuota(provider)) {
+            return L10n.text("dashboard.allowance_summary", allowance.text(allowance.used), allowance.text(allowance.limit))
+        }
         let parts = [QuotaDashboardPresentation.Period.fiveHour, .weekly].compactMap { period -> String? in
             let reading = model.dashboardQuota(provider: provider, period: period).at(model.now)
             guard reading.fraction != nil else { return nil }
@@ -409,9 +413,9 @@ struct ProviderQuotaRow: View {
 }
 
 /// Each event in a row, with where it reminds you in two columns. The
-/// collapsed bar's warnings are chosen here. System notifications still follow
-/// their one switch (and DeepSeek's, its warning), so that column only shows
-/// the result until per-event notifications exist.
+/// collapsed bar's warnings are chosen here. System notifications follow
+/// their one switch, and a warning's own; quota that comes back is the one
+/// event with a switch of its own, since the bar shows nothing for it.
 struct SettingsNotificationsPane: View {
     @ObservedObject var model: IslandModel
     @ObservedObject var notificationPreference: SystemNotificationPreference
@@ -453,6 +457,10 @@ struct SettingsNotificationsPane: View {
                 row(CompactIslandLayout.Warning.fiveHour.label, note: L10n.text("main.notify.low_quota_note"),
                     bar: choice(.fiveHour), system: .follows(system, CompactIslandLayout.Warning.fiveHour.label))
                 row(CompactIslandLayout.Warning.quotaDelay.label, bar: choice(.quotaDelay), system: .none)
+                // A moment the bar never shows: only a notification, with its own switch under the main one.
+                row(L10n.text("main.notify.quota_reset"), note: L10n.text("main.notify.quota_reset_note"), bar: .none,
+                    system: .choice(Binding(get: { model.quotaResetNotifications }, set: { model.quotaResetNotifications = $0 }),
+                                    L10n.text("main.notify.quota_reset") + " · " + L10n.text("settings.system_notifications")))
             }
             // Codex's banked resets: the bar warning, the notification that follows it and how many days ahead count.
             if providers.contains(.codex) {

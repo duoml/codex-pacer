@@ -58,7 +58,10 @@ final class IslandModel: ObservableObject {
     private var hostTracking = HostApplicationTrackingState<HostApplication>()
     var lifecycle = ApplicationLifecycleCoordinator()
     private lazy var localHarnesses = LocalHarnessMonitors(platform: .macOS,
-        io: .init(files: MacFileSystem(), events: MacActivityFileEvents(), antigravity: MacAntigravityLocalHost(), now: { Date() }))
+        io: .init(files: MacFileSystem(), events: MacActivityFileEvents(), antigravity: MacAntigravityLocalHost(), now: { Date() },
+                  sessionProcess: { executable, directory in
+                      await Task.detached(priority: .utility) { MacCLIHostApplication.sessionProcess(executable: executable, directory: directory) }.value
+                  }))
     private var localHarnessActivities = HarnessActivitySources()
     @Published private var localHarnessRevision = 0
     /// Account credits by module, for each module that reads them from its bill.
@@ -155,6 +158,15 @@ final class IslandModel: ObservableObject {
     @Published private var claudeErrorMessage: String?
     @Published private var claudeRefreshing = false
     @Published private(set) var claudeQuotaSource: ClaudeQuotaSource?
+    /// The relay Claude Code runs through. With a saved key, Claude's quota is
+    /// the relay's allowance instead of an Anthropic account's windows.
+    @Published private(set) var claudeRelayBaseURL: URL? = nil
+    static let claudeRelayBaseURLKey = "claudeRelayBaseURL"
+    /// The event switch for quota that comes back; the system-notification switch still applies above it.
+    @Published var quotaResetNotifications: Bool = true {
+        didSet { defaults.set(quotaResetNotifications, forKey: Self.quotaResetNotificationsKey) }
+    }
+    static let quotaResetNotificationsKey = "quotaResetNotifications"
     // DeepSeek has a wallet instead of quota windows; see IslandModel+DeepSeek.
     let deepseekMonitor: DeepSeekActivityMonitor
     var deepseekGeneration: Int { Int(lifecycle.version(.deepseek)) }
@@ -260,8 +272,8 @@ final class IslandModel: ObservableObject {
     }
     func isModuleEnabled(_ provider: AgentProvider) -> Bool { enabledProviders.contains(provider) }
     var localHarnessDescriptors: [HarnessDescriptor] { localHarnesses.definitions.map(\.descriptor) }
-    /// Every module this Mac can run, in registry order.
-    var supportedModules: [AgentProvider] { HarnessRegistry.legacyIDs + localHarnessDescriptors.map(\.id) }
+    /// Every module this Mac can run, in registry order, minus the ones this build hides.
+    var supportedModules: [AgentProvider] { HarnessRegistry.shownLegacyIDs + localHarnessDescriptors.map(\.id).filter { !HarnessRegistry.personalHiddenIDs.contains($0) } }
     /// The module library for `modules`, which Settings edits before applying them.
     func moduleLibrary(_ modules: ProviderModules) -> ModuleLibrary {
         ModuleLibrary(modules: modules, detection: installation, supported: supportedModules)
@@ -1583,6 +1595,8 @@ final class IslandModel: ObservableObject {
     func canOpen(_ activity: SessionActivity) -> Bool {
         guard !activity.isIgnoredCodexSession else { return false }
         if let definition = localHarnesses.definition(for: activity.provider) {
+            // A command line in a terminal (opencode, agy): its row always opens, on whichever terminal runs it now.
+            if activity.provider == .opencode || activity.provider == .antigravityCLI { return true }
             if definition.conversationScheme == nil { return desktopApplications[activity.provider] != nil }
             return providerDetected(activity.provider) && localHarnessActivities[activity.provider]?.conversationURLs[activity.id] != nil
         }
@@ -1887,6 +1901,9 @@ final class IslandModel: ObservableObject {
     }
     private var claudeStreamStatuses: [String: RuntimeStreamStatus] = [:]
     private var claudeQuotaAttention = AttentionPolicy()
+    /// Quota that comes back: a window's next round, a relay's larger allowance.
+    private var claudeQuotaRecovery = QuotaRecoveryPolicy()
+    private var codexQuotaRecovery = QuotaRecoveryPolicy()
     private var claudeActivityAttention: AttentionPolicy {
         get { activityState.claudeAttention }
         set { activityState.claudeAttention = newValue }
@@ -1963,7 +1980,7 @@ final class IslandModel: ObservableObject {
         // Back in view: catch up once, as opening the panel does.
         redrawClock()
         if !demo, !sleeping, !stopped { refreshActivity(metricsOnly: true) }
-        if Date().timeIntervalSince(codexQuotaState?.lastAttempt ?? .distantPast) > 30 { refreshOtherQuotas() }
+        if Date().timeIntervalSince(codexQuotaState?.lastAttempt ?? .distantPast) > 30 { refreshOtherQuotas(expanding: true) }
     }
     private func applyRefreshCadence() {
         durablePanelInView.set(visiblyExpanded)
@@ -1983,6 +2000,7 @@ final class IslandModel: ObservableObject {
         if clock != nil { scheduleClock() }
     }
     var appearance: IslandAppearance { .stored(in: defaults) }
+    var backgroundOpacity: Double { IslandBackgroundOpacity.stored(in: defaults) }
     var expandedQuotaStyle: ExpandedQuotaStyle { .load(from: defaults) }
     var showInFullscreen: Bool { defaults.bool(forKey: "showInFullscreen") }
     var hideProjects: Bool { defaults.bool(forKey: "hideProjects") }
@@ -2133,6 +2151,8 @@ final class IslandModel: ObservableObject {
          durableMonitor: MacDurableMonitor = MacDurableMonitor()) {
         self.defaults = defaults
         self.antigravityAppSettings = antigravityAppSettings
+        claudeRelayBaseURL = defaults.string(forKey: Self.claudeRelayBaseURLKey).flatMap(RelayQuotaClient.validatedBaseURL)
+        quotaResetNotifications = defaults.object(forKey: Self.quotaResetNotificationsKey) == nil || defaults.bool(forKey: Self.quotaResetNotificationsKey)
         sshMonitoring = SSHHostMonitoring(defaults: defaults)
         expandMode = defaults.string(forKey: IslandExpandMode.defaultsKey).flatMap(IslandExpandMode.init(rawValue:)) ?? .hover
         self.durableMonitor = durableMonitor
@@ -2264,7 +2284,7 @@ final class IslandModel: ObservableObject {
         applyRefreshCadence()
         if value, !demo, !sleeping, !stopped { refreshActivity(metricsOnly: true) }
         onLayoutChange?()
-        if value && Date().timeIntervalSince(codexQuotaState?.lastAttempt ?? .distantPast) > 30 { refreshOtherQuotas() }
+        if value && Date().timeIntervalSince(codexQuotaState?.lastAttempt ?? .distantPast) > 30 { refreshOtherQuotas(expanding: true) }
         if value { refreshDesktopApplications(force: false) }
     }
     func hover(_ entered: Bool) {
@@ -2402,9 +2422,10 @@ final class IslandModel: ObservableObject {
         for provider in localQuotaCoordinators.keys { refreshLocalQuota(provider, force: true) }
         refreshOtherQuotas()
     }
-    private func refreshOtherQuotas() {
+    /// `expanding` is the panel opening: a relay is then read only when its own interval has passed.
+    private func refreshOtherQuotas(expanding: Bool = false) {
         refreshCodexQuota()
-        refreshClaudeQuota()
+        refreshClaudeQuota(force: !(expanding && claudeRelayConfigured))
         refreshDeepSeekBalance()
     }
     private func detachLocalQuota(_ provider: AgentProvider, keepingReading: Bool = false) {
@@ -2510,6 +2531,9 @@ final class IslandModel: ObservableObject {
         codexErrorMessage = state.error; codexHistoryWarning = state.warning; codexRefreshing = state.refreshing || codexQuotaStarting; quotaCLI = state.executable
         if successful, let snapshot = state.snapshot {
             now = Date(); present(attention.quotaNotices(snapshot, at: now))
+            present(codexQuotaRecovery.notices(snapshot, at: now).map {
+                IslandNotice(id: "codex:" + $0.id, kind: $0.kind, title: AgentProvider.codex.displayName + " · " + $0.title, detail: $0.detail)
+            })
             remindResetExpiry()
         }
         onStatusChange?()
@@ -2599,14 +2623,18 @@ final class IslandModel: ObservableObject {
     }
     private func refreshClaudeQuota(force: Bool = true) {
         guard isModuleEnabled(.claude), claudeQuotaTask == nil, claudeQuotaRestartTask == nil, !sleeping, !stopped, !demo else { return }
+        // Read once per read: the key is only in memory while the relay is used.
+        let relay = claudeRelayBaseURL.flatMap { url in RelayQuotaKeychain.key(for: .claude).map { (baseURL: url, key: $0) } }
+        let cadence: ProviderQuotaRefreshPolicy.Cadence = relay == nil ? .standard : .relay
         guard ProviderQuotaRefreshPolicy.isDue(lastAttempt: claudeQuotaState?.lastAttempt, expanded: visiblyExpanded,
-            failures: claudeQuotaState?.failureCount ?? 0, now: Date(), force: force) else { return }
+            failures: claudeQuotaState?.failureCount ?? 0, now: Date(), force: force, cadence: cadence) else { return }
         let generation = claudeGeneration, sourceHome = claudeHome
         let organization = defaults.string(forKey: "claudeWebOrganizationID") ?? ""
         let owner = claudeQuotaOwnerID, receipt = UUID()
         if claudeQuotaCoordinator == nil {
             let reads = claudeQuotaReads
             let services = ClaudeQuotaServices(makeClient: { @MainActor home, organization, _ in
+                if let relay { return RelayQuotaClient(baseURL: relay.baseURL, apiKey: relay.key, provider: .claude) }
                 let legacy = ClaudeQuotaClient(home: home)
                 let compatibility = MacClaudeQuotaConnection(read: { @MainActor in try await reads.compatibility(legacy) },
                     scope: { await legacy.currentAccountScope() }, source: { await legacy.currentSource() },
@@ -2623,7 +2651,7 @@ final class IslandModel: ObservableObject {
                             close: { await web.shutdown() })
                     }, compatibility: compatibility))
             }, history: claudeHistoryStore)
-            claudeQuotaCoordinator = ClaudeQuotaCoordinator(services: services, seed: claudeQuotaState, webAvailable: true) { [weak self] state in
+            claudeQuotaCoordinator = ClaudeQuotaCoordinator(services: services, seed: claudeQuotaState, webAvailable: true, cadence: cadence) { [weak self] state in
                 await self?.receiveClaudeQuota(state, owner: owner)
             }
         }
@@ -2655,6 +2683,9 @@ final class IslandModel: ObservableObject {
             present(claudeQuotaAttention.quotaNotices(snapshot, at: now).map {
                 IslandNotice(id: "claude:" + $0.id, kind: $0.kind, title: "Claude · " + $0.title, detail: $0.detail)
             })
+            present(claudeQuotaRecovery.notices(snapshot, at: now).map {
+                IslandNotice(id: "claude:" + $0.id, kind: $0.kind, title: AgentProvider.claude.displayName + " · " + $0.title, detail: $0.detail)
+            })
         }
         onLayoutChange?(); onStatusChange?()
     }
@@ -2664,6 +2695,36 @@ final class IslandModel: ObservableObject {
         claudeQuotaTask?.cancel(); cancelOwnedWork(.init(.quota, provider: .claude)); claudeRefreshing = false; claudeQuotaStarting = false
         if !preservingCadence { claudeQuotaState = nil }
         return previous
+    }
+
+    // MARK: Relay allowance
+
+    var claudeRelayConfigured: Bool { claudeRelayBaseURL != nil && RelayQuotaKeychain.hasKey(for: .claude) }
+
+    /// Saves the relay's address and key. Nothing is read from Claude Code's own
+    /// settings; the key goes to the login keychain and nowhere else.
+    func saveClaudeRelay(baseURL: String, key: String) -> Bool {
+        guard let url = RelayQuotaClient.validatedBaseURL(baseURL), let key = RelayQuotaClient.validatedKey(key),
+              RelayQuotaKeychain.save(key, for: .claude) else { return false }
+        defaults.set(url.absoluteString, forKey: Self.claudeRelayBaseURLKey)
+        claudeRelayBaseURL = url
+        claudeRelayChanged()
+        return true
+    }
+
+    /// Back to an Anthropic account: the relay's key is deleted.
+    func removeClaudeRelay() {
+        RelayQuotaKeychain.remove(for: .claude)
+        defaults.removeObject(forKey: Self.claudeRelayBaseURLKey)
+        claudeRelayBaseURL = nil
+        claudeRelayChanged()
+    }
+
+    private func claudeRelayChanged() {
+        claudeQuotaRecovery = QuotaRecoveryPolicy()
+        _ = detachClaudeQuota(preservingCadence: false)
+        refreshClaudeQuota()
+        onLayoutChange?(); onStatusChange?()
     }
     private func startClaudeActivity() {
         guard isModuleEnabled(.claude), claudeActivityTask == nil, !sleeping, !stopped, !demo else { return }
@@ -2986,7 +3047,7 @@ final class IslandModel: ObservableObject {
             ? "|" + home.path : "")
     }
     private var configuredProviders: [AgentProvider] {
-        let supported = HarnessRegistry.legacyIDs + localHarnessDescriptors.map(\.id)
+        let supported = supportedModules
         let enabled = modules.enabledProviders(detection: installation, supported: supported)
         return supported.filter(enabled.contains)
     }
@@ -3157,7 +3218,7 @@ final class IslandModel: ObservableObject {
         logWatcher.stop(); invalidateWork(invalidateSource: false)
         let previous = detachCodexQuota(preservingCadence: false)
         codexQuota = nil; codexHistory = QuotaCycleHistory(); codexHistoryWarning = nil; codexErrorMessage = nil
-        quotaCLI = nil; attention = AttentionPolicy()
+        quotaCLI = nil; attention = AttentionPolicy(); codexQuotaRecovery = QuotaRecoveryPolicy()
         completionInbox.remove(provider: .codex)
         durableAccountScope = nil
         discoveredCodexTargets = monitorsSSH ? RemoteActivityTarget.configured(home: home) : []
@@ -3195,7 +3256,7 @@ final class IslandModel: ObservableObject {
         let previous = detachClaudeQuota(preservingCadence: false)
         claudeOrganizationChoices = []
         claudeQuota = nil; claudeHistory = QuotaCycleHistory(); claudeHistoryWarning = nil; claudeErrorMessage = nil
-        claudeQuotaSource = nil; claudeConnectionNeeded = false; claudeConnectionSaved = nil; claudeQuotaAttention = AttentionPolicy(); claudeActivityAttention = AttentionPolicy()
+        claudeQuotaSource = nil; claudeConnectionNeeded = false; claudeConnectionSaved = nil; claudeQuotaAttention = AttentionPolicy(); claudeQuotaRecovery = QuotaRecoveryPolicy(); claudeActivityAttention = AttentionPolicy()
         completionInbox.remove(provider: .claude)
         discoveredClaudeTargets = monitorsSSH ? RemoteActivityTarget.claudeCodexTargets(home: home) : []
         claudeRemoteTargets = sshMonitoring.monitored(discoveredClaudeTargets)
@@ -3395,7 +3456,9 @@ final class IslandModel: ObservableObject {
     /// a moment only leaves the island as a system notification, when chosen.
     func present(_ notices: [IslandNotice]) {
         guard !demo else { return }
-        for notice in notices { notifications.deliver(notice) }
+        for notice in notices where notice.kind != .quotaRestored || quotaResetNotifications {
+            notifications.deliver(notice)
+        }
     }
     /// Each provider gets its own sample, whichever one Settings showed last.
     private func makeDemo() {

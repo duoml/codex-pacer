@@ -15,7 +15,7 @@ final class ModuleLibraryViewTests: XCTestCase {
 
     func testBothGroupsShowTheirTilesAndEachControlPerformsOnlyItsOwnAction() async throws {
         let library = library(installed: [.codex, .claude, .antigravity])
-        XCTAssertEqual(library.notFound.map(\.provider), [.deepseek, .workbuddy, .workbuddyAI])
+        XCTAssertEqual(library.notFound.map(\.provider), [.deepseek, .workbuddy, .workbuddyAI, .zcode, .opencode, .antigravityCLI])
         for dark in [false, true] {
             var opened: [AgentProvider] = [], toggled: [AgentProvider] = [], sites: [URL] = []
             let window = try await host(library, dark: dark, open: { opened.append($0) }, toggle: { toggled.append($0) },
@@ -34,13 +34,15 @@ final class ModuleLibraryViewTests: XCTestCase {
             }
             XCTAssertNil(element(L10n.text("main.info", L10n.text("modules.on_this_computer")), in: root))
             let missingHeader = try XCTUnwrap(element(L10n.text("modules.not_found"), in: root))
-            let last = try XCTUnwrap(element(AgentProvider.workbuddyAI.settingsTitle, role: .button, in: root))
+            let last = try XCTUnwrap(element(AgentProvider.antigravityCLI.settingsTitle, role: .button, in: root))
             let more = try XCTUnwrap(element(L10n.text("modules.more_coming"), role: .staticText, in: root))
-            // AppKit screen coordinates increase upwards. With three missing modules,
-            // the placeholder follows the third on the second row.
+            // AppKit screen coordinates increase upwards. With six missing modules,
+            // the placeholder follows the last one on its row.
             XCTAssertGreaterThan(missingHeader.accessibilityFrame().minY, last.accessibilityFrame().maxY)
-            XCTAssertGreaterThan(more.accessibilityFrame().minX, last.accessibilityFrame().maxX)
-            XCTAssertTrue(last.accessibilityFrame().minY...last.accessibilityFrame().maxY ~= more.accessibilityFrame().midY)
+            // Six tiles fill the rows, so the placeholder starts the next one; with fewer it sits to the right.
+            let follows = more.accessibilityFrame().minX > last.accessibilityFrame().maxX
+            let wrapped = more.accessibilityFrame().maxY <= last.accessibilityFrame().minY + 1
+            XCTAssertTrue(follows || wrapped, "placeholder \(more.accessibilityFrame()) last \(last.accessibilityFrame())")
             try save(root, dark: dark, expanded: false)
 
             let entry = try XCTUnwrap(library.notFound.first)

@@ -7,5 +7,8 @@ public enum ActivityOpenOutcome: Equatable, Sendable {
     case openedConversation
     case openedApplication
     case dispatchedTerminal
+    /// Nothing is left to open: the task has ended and its window is gone.
+    /// The click counts as having seen it.
+    case acknowledged
     case failed(String)
 }

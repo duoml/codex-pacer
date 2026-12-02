@@ -5,7 +5,7 @@ import FoundationNetworking
 #endif
 
 public enum ClaudeQuotaSource: String, Codable, Equatable, Sendable {
-    case statusLine, oauthUsage, desktopHistory, webSession
+    case statusLine, oauthUsage, desktopHistory, webSession, relay
 
     public var label: String {
         switch self {
@@ -13,6 +13,7 @@ public enum ClaudeQuotaSource: String, Codable, Equatable, Sendable {
         case .oauthUsage: return L10n.text("claude.quota.source_oauth")
         case .desktopHistory: return L10n.text("claude.quota.source_history")
         case .webSession: return L10n.text("claude.quota.source_web")
+        case .relay: return L10n.text("claude.quota.source_relay")
         }
     }
 }
@@ -20,6 +21,7 @@ public enum ClaudeQuotaSource: String, Codable, Equatable, Sendable {
 /// Errors contain no underlying response text, token, account identity or URL.
 public enum ClaudeQuotaError: Error, LocalizedError, Equatable {
     case notLoggedIn, credentialsExpired, unavailable, invalidReply, denied, timedOut, connectionFailed, accountChanged, keychainAccessRequired, webChallenge, organizationSelectionRequired
+    case relayInvalidKey, relayUnsupported, relayInvalidReply
 
     public var errorDescription: String? {
         switch self {
@@ -34,6 +36,9 @@ public enum ClaudeQuotaError: Error, LocalizedError, Equatable {
         case .keychainAccessRequired: return L10n.text("claude.quota.keychain_access_required")
         case .webChallenge: return L10n.text("claude.quota.web_challenge")
         case .organizationSelectionRequired: return L10n.text("claude.quota.organization_required")
+        case .relayInvalidKey: return L10n.text("claude.quota.relay_invalid_key")
+        case .relayUnsupported: return L10n.text("claude.quota.relay_unsupported")
+        case .relayInvalidReply: return L10n.text("claude.quota.relay_invalid_reply")
         }
     }
 }

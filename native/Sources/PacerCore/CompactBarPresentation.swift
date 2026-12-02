@@ -340,6 +340,16 @@ public enum CompactBarPresentation {
                     dimmed: account.dimmed,
                     value: account.percent, low: choices.lowColor && account.low == true ? true : nil)
             }
+            // A relay allowance has no percent worth reading: the bar shows the money left, rounded down.
+            if let allowance = QuotaDashboardPresentation.allowance(provider: provider, snapshot: source(provider)?.snapshot) {
+                let left = allowance.remainingPercent == nil ? nil : allowance.remaining
+                let figure = CompactStripFigure.amount(left, symbol: allowance.currency, roundsDown: true)
+                return .init(provider: provider, text: figure.number == "—" ? "—" : figure.number + (figure.unit ?? ""),
+                    stripText: figure.number, stripUnit: figure.unit,
+                    dimmed: source(provider)?.failed == true ||
+                        QuotaDashboardPresentation.isStale(snapshot: source(provider)?.snapshot, window: selected(provider), now: date), value: allowance.remainingPercent,
+                    low: choices.lowColor && allowance.remainingPercent.map { $0 <= lowQuota } == true ? true : nil)
+            }
             let raw = value(provider), number = percent(raw)
             return .init(provider: provider, text: number == "—" ? number : number + "%",
                 stripText: number, stripUnit: "%", dimmed: source(provider)?.failed == true ||

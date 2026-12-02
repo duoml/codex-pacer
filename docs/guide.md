@@ -47,7 +47,7 @@ Codex quota needs nothing extra.
 
 Choose what the bar shows in **Collapsed Bar**: drag items on the live preview to reorder them or move them to the other side of the camera, and click one to see its options. In the list of items, the round button at the end of each one adds it to the bar or removes it. The badge's ring can show the services that are running, the average progress, or one segment per task.
 
-To move the island, choose **Free Move** in **Appearance**, then drag the bar by its status area. Release it near a screen edge and it snaps there. **Return to Top Center** puts it back. If you move it often, you can add this button to the expanded island's header: in **Expanded Panel**, select **Buttons** and turn on **Return to Top Center**. With several displays, each one remembers its own place.
+To move the island, choose **Free Move** in **Appearance**, then drag the bar by its status area. Release it near a screen edge and it snaps there; at the top it sits flush with the screen's top edge. **Return to Top Center** puts it back. If you move it often, you can add this button to the expanded island's header: in **Expanded Panel**, select **Buttons** and turn on **Return to Top Center**. With several displays, each one remembers its own place.
 
 ## The expanded island
 
@@ -129,6 +129,8 @@ The Collaboration page lists the pairs, each with its switch; Claude calls Codex
 
 **WorkBuddy.** Pacer follows WorkBuddy's tasks on this computer: running work, questions waiting for you and finished turns. Click a task to return to its conversation. To see your credits, click **Sign In** on the WorkBuddy page; the window closes by itself once you're signed in. The page lists this month's credits, extra credits and the total, then what each kind has left and when it refreshes or expires. The **⋯** menu next to the account refreshes, switches account or signs out. History shows the credits you used each day of the last week. WorkBuddy AI, the international version, works the same way on its own page and account.
 
+**opencode.** Pacer follows the opencode sessions that run in a terminal: the opencode you opened in a terminal tab, and `opencode run` started there. Click a running task to jump to its tab. A run that another program keeps in the background, such as one a coding agent starts, is not listed, because it has no window to switch to. A finished task stays as a completion until you click it or choose **Mark All as Read**.
+
 The progress ring is on by default. The first time, the WorkBuddy page shows the steps under the switch, and each one ticks itself:
 
 1. Pacer adds its tool to WorkBuddy.
@@ -159,7 +161,7 @@ Click the gear in the expanded island to open the main window.
 | **Module Library** | Browse services found on this computer and those you can add. Click ⓘ to see what a service shows in Pacer (and, for one that isn't installed, a link to get it), or use the round button to turn it on or off. |
 | **Collaboration** | Pairs like Claude calls Codex: the switch, and how Codex runs for Claude. |
 | **Remote** | Tasks on other machines: SSH hosts and, on Windows, WSL. |
-| **Appearance** | Theme, accent color, the island's material and size, Island or Free Move, and which display it uses. |
+| **Appearance** | Theme, accent color, the island's material, background opacity and size, Island or Free Move, and which display it uses. |
 | **Collapsed Bar** | What the bar shows and each item's options. |
 | **Expanded Panel** | The panel's blocks, their order and each block's options, including how long finished tasks stay. |
 | **Notifications** | Which events show on the bar or as system notifications, DeepSeek alerts, and for WorkBuddy the credits that count as low how many days before credits expire you're reminded, and how many days before a Codex banked reset expires. |

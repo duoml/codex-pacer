@@ -22,6 +22,14 @@ struct SettingsHarnessSections: View {
         MainCard(title: L10n.text("main.section.status")) {
             ModuleMonitoringRow(monitoring: model.harnessMonitoring(provider), help: model.localHarnessHome(provider)?.path,
                                 rescan: { model.refreshLocalHarness(provider) })
+            // ZCode's relay keeps its allowance to itself; what ZCode records for today is all there is to show.
+            if provider == .zcode {
+                CardRow(title: L10n.text("help.zcode.credits.title")) {
+                    Text(Self.todayUsage(model.localHarnessUsage(.zcode)?.today))
+                        .font(.system(size: 12.5)).foregroundStyle(.secondary).monospacedDigit()
+                        .help(L10n.text("zcode.today_help"))
+                }
+            }
             if descriptor.hasQuotaWindows {
                 CardRow(title: L10n.text("provider.account")) {
                     if model.fullQuota(provider)?.accountScope != nil {
@@ -51,19 +59,23 @@ struct SettingsHarnessSections: View {
         // While the ring needs steps or has a problem, its card stands alone;
         // ready or off, it is one row like any other service's ring.
         let guideOpen = descriptor.progressConnector && ProgressGuideRows.opens(ProgressGuideRows.guide(model, provider, isOn: showsProgress))
-        MainCard(title: L10n.text("main.section.display")) {
-            if let groups = descriptor.quotaGroups {
-                CardPicker(title: L10n.text(groups.labelPrefix + ".group"), selection: Binding(
-                    get: { model.selectedGroup(provider, groups) },
-                    set: { model.setQuotaPreference($0, key: groups.defaultsKey) }),
-                    options: groups.ids.map { ($0, groups.name($0)) })
+        // A module with nothing to choose, such as one without a ring, gets no Display section at all.
+        let hasDisplayOptions = descriptor.quotaGroups != nil || descriptor.progressConnector || descriptor.hasTaskProgress || descriptor.reportsAccountCredits
+        if hasDisplayOptions {
+            MainCard(title: L10n.text("main.section.display")) {
+                if let groups = descriptor.quotaGroups {
+                    CardPicker(title: L10n.text(groups.labelPrefix + ".group"), selection: Binding(
+                        get: { model.selectedGroup(provider, groups) },
+                        set: { model.setQuotaPreference($0, key: groups.defaultsKey) }),
+                        options: groups.ids.map { ($0, groups.name($0)) })
+                }
+                if descriptor.progressConnector {
+                    ProgressGuideRows(model: model, provider: provider, isOn: $showsProgress)
+                } else if descriptor.hasTaskProgress {
+                    CardToggle(title: L10n.text("main.claude.ring"), isOn: $showsProgress)
+                }
+                if !guideOpen, descriptor.reportsAccountCredits { turnCredits }
             }
-            if descriptor.progressConnector {
-                ProgressGuideRows(model: model, provider: provider, isOn: $showsProgress)
-            } else if descriptor.hasTaskProgress {
-                CardToggle(title: L10n.text("main.claude.ring"), isOn: $showsProgress)
-            }
-            if !guideOpen, descriptor.reportsAccountCredits { turnCredits }
         }
         if guideOpen, descriptor.reportsAccountCredits {
             MainCard { turnCredits }
@@ -84,6 +96,19 @@ struct SettingsHarnessSections: View {
 
     private var turnCredits: some View {
         CardToggle(title: L10n.text("provider.turn_usage"), info: L10n.text("main.info.harness_turn_credits"), isOn: $showsTurnCredits)
+    }
+
+    /// Today's tokens and estimated cost, as ZCode records them; "none yet" before the first request of the day.
+    static func todayUsage(_ usage: HarnessTokenUsage?, language: AppLanguage = .english) -> String {
+        guard let usage, usage.input > 0 || usage.output > 0 else { return L10n.text("zcode.today_none") }
+        func count(_ tokens: Int) -> String {
+            tokens >= 1_000_000 ? String(format: "%.1fM", Double(tokens) / 1_000_000)
+                : tokens >= 10_000 ? "\(tokens / 1_000)k"
+                : tokens >= 1_000 ? String(format: "%.1fk", Double(tokens) / 1_000) : "\(tokens)"
+        }
+        var text = L10n.text("zcode.today_usage", count(usage.input), count(usage.output))
+        if let cost = usage.estimatedCost, cost > 0 { text += " · " + L10n.text("zcode.today_cost", String(format: "$%.2f", cost)) }
+        return text
     }
 
     private var defaultFolder: String {

@@ -55,6 +55,8 @@ final class CompactComponentOptionsTests: XCTestCase {
         XCTAssertEqual(try project(size: "huge").metrics, .standard)
         XCTAssertEqual(CompactBarMetrics.standard.height, 36); XCTAssertEqual(CompactBarMetrics.standard.value, 13)
         XCTAssertEqual(CompactBarSize.small.metrics.value, 11.5); XCTAssertEqual(CompactBarSize.extraLarge.metrics.stripWidth, 43)
+        // The smallest step is 28 points tall, just above a 24-point menu bar.
+        XCTAssertEqual(CompactBarSize.mini.metrics.height, 28); XCTAssertEqual(CompactBarSize.mini.metrics.value, 10)
         var request = P.Request(language: "en", providers: [.codex])
         let legacy = try XCTUnwrap(P.project(request))
         XCTAssertEqual(legacy.metrics, .standard); XCTAssertEqual(legacy.singleTaskPercent, false)

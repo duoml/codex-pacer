@@ -37,7 +37,7 @@ final class IslandDisplayModeTests: XCTestCase {
     }
 
     func testEveryBarButOneOnAHardwareNotchFollowsTheSavedSize() {
-        for (size, height, strip) in [(CompactBarSize.small, 32.0, 28.0), (.standard, 36, 32), (.large, 42, 37), (.extraLarge, 48, 43)] {
+        for (size, height, strip) in [(CompactBarSize.mini, 28.0, 25.0), (.small, 32.0, 28.0), (.standard, 36, 32), (.large, 42, 37), (.extraLarge, 48, 43)] {
             let floating = IslandDisplayMode.floating.layout(safeAreaTop: 37, hardwareNotchWidth: 185, size: size)
             XCTAssertEqual(floating.topHeight, CGFloat(height)); XCTAssertEqual(floating.stripWidth, CGFloat(strip))
             let virtual = IslandDisplayMode.notch.layout(safeAreaTop: 0, hardwareNotchWidth: 0, size: size)
