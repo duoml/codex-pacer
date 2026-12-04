@@ -3,7 +3,9 @@ import Foundation
 /// Notices when quota comes back: a window that moved on to a later round with
 /// more left, or an allowance whose remaining went up. The first reading is a
 /// silent baseline, each round and each increase is news once, and a changed
-/// account or relay starts over.
+/// account or relay starts over. A service stops listing a window once it is
+/// used up; its last reading is kept, since that is the round the next one
+/// has to be compared with.
 public struct QuotaRecoveryPolicy: Sendable {
     /// A new round is news only when the one before it ended below this, in percent.
     /// Raise it to 100 to hear about every round.
@@ -30,15 +32,16 @@ public struct QuotaRecoveryPolicy: Sendable {
     /// windows of one bucket apart, as Antigravity's model groups need.
     public mutating func notices(_ snapshot: QuotaSnapshot, at now: Date, name: ((QuotaBucket) -> String)? = nil) -> [IslandNotice] {
         guard !snapshot.isStale(at: now) else { return [] }
-        if scope != snapshot.accountScope { last = [:]; notified = [:]; scope = snapshot.accountScope }
-        var notices: [IslandNotice] = [], active = Set<String>()
+        // A reading without an identity changes nothing: it cannot name another account.
+        if let next = snapshot.accountScope, next != scope { last = [:]; notified = [:]; scope = next }
+        else if scope == nil { scope = snapshot.accountScope }
+        var notices: [IslandNotice] = []
         for bucket in snapshot.buckets {
             let prefix = name?(bucket)
             let named = prefix.map { $0 + " · " } ?? ""
             for window in bucket.windows {
                 guard let remaining = window.remainingPercent, remaining.isFinite else { continue }
                 let key = window.id
-                active.insert(key)
                 // A round older than the last one seen is a late answer, not a new one.
                 if let reset = window.resetsAt, let previousReset = last[key]?.reset,
                    reset < previousReset.addingTimeInterval(-60) { continue }
@@ -56,7 +59,6 @@ public struct QuotaRecoveryPolicy: Sendable {
             }
             guard let allowance = bucket.allowance, allowance.remaining.isFinite else { continue }
             let key = "allowance:" + bucket.id
-            active.insert(key)
             if let previous = last[key], let before = previous.remaining {
                 let gain = allowance.remaining - before
                 let raised = allowance.limit > (previous.limit ?? allowance.limit) + 0.005
@@ -73,8 +75,6 @@ public struct QuotaRecoveryPolicy: Sendable {
             }
             last[key] = Reading(reset: nil, remaining: allowance.remaining, limit: allowance.limit)
         }
-        last = last.filter { active.contains($0.key) }
-        notified = notified.filter { active.contains($0.key) }
         return notices
     }
 }

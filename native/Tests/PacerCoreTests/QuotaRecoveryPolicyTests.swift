@@ -31,6 +31,34 @@ final class QuotaRecoveryPolicyTests: XCTestCase {
         XCTAssertTrue(policy.notices(snapshot([window(round(6), used: 4)], at: round(6)), at: round(6)).isEmpty)
     }
 
+    /// Codex stops listing a window once it is used up. The last reading Pacer
+    /// has of it must still be the one the next round is compared with.
+    func testAWindowTheServiceStopsListingWhileUsedUpIsRememberedUntilItComesBack() {
+        var policy = QuotaRecoveryPolicy()
+        _ = policy.notices(snapshot([window(round(1), used: 97)], at: now), at: now)
+        XCTAssertTrue(policy.notices(snapshot([], at: round(0.3)), at: round(0.3)).isEmpty, "Used up: the reading lists no window")
+        XCTAssertTrue(policy.notices(snapshot([window(round(1), used: 100)], at: round(0.5)), at: round(0.5)).isEmpty)
+        XCTAssertTrue(policy.notices(snapshot([], at: round(0.8)), at: round(0.8)).isEmpty)
+        let notices = policy.notices(snapshot([window(round(6), used: 2)], at: round(1)), at: round(1))
+        XCTAssertEqual(notices.count, 1, "The window is back on a later round with 96 points more")
+        XCTAssertEqual(notices.first?.kind, .quotaRestored)
+        XCTAssertEqual(notices.first?.detail, L10n.text("notice.quota_reset_window", window(round(6), used: 2).label, 98, 0))
+        // Listed again after a gap on the round already announced: not news.
+        XCTAssertTrue(policy.notices(snapshot([], at: round(6.5)), at: round(6.5)).isEmpty)
+        XCTAssertTrue(policy.notices(snapshot([window(round(6), used: 40)], at: round(7)), at: round(7)).isEmpty)
+    }
+
+    /// A reading without an account identity keeps what Pacer knows; a different one starts over.
+    func testAMissingIdentityKeepsTheBaselineAndAnotherAccountStartsOver() {
+        var policy = QuotaRecoveryPolicy()
+        _ = policy.notices(snapshot([window(round(1), used: 96)], at: now, scope: "first"), at: now)
+        XCTAssertTrue(policy.notices(snapshot([window(round(1), used: 99)], at: round(0.2), scope: nil), at: round(0.2)).isEmpty)
+        XCTAssertEqual(policy.notices(snapshot([window(round(6), used: 0)], at: round(1), scope: "first"), at: round(1)).count, 1)
+        _ = policy.notices(snapshot([window(round(6), used: 98)], at: round(5), scope: "first"), at: round(5))
+        XCTAssertTrue(policy.notices(snapshot([window(round(11), used: 0)], at: round(10), scope: "second"), at: round(10)).isEmpty,
+                      "Another account's first reading is a baseline")
+    }
+
     func testARoundThatStartedFromPlentyStaysQuiet() {
         var policy = QuotaRecoveryPolicy()
         _ = policy.notices(snapshot([window(round(1), used: 30)], at: now), at: now)
