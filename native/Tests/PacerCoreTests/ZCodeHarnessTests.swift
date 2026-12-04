@@ -156,6 +156,43 @@ final class ZCodeHarnessTests: XCTestCase {
         XCTAssertEqual(after, before, "A stopped monitor publishes nothing")
     }
 
+    /// A turn whose last reply is complete asks nothing of the user. When ZCode writes no
+    /// row for it, because the session closed while finishing, the turn is over: it must
+    /// not wait for a go-ahead the user can never give.
+    func testAFinishedReplyWithoutATurnRowEndsTheTurnInsteadOfWaitingForApproval() async throws {
+        let fixture = try Fixture(), clock = Clock(at), monitor = try monitor(clock), updates = Updates()
+        try fixture.session(session, title: "Quiet ending", updated: ms)
+        try fixture.message("m-prompt", session: session, role: "user", kind: "user_prompt", finish: nil, at: ms - 60_000)
+        try fixture.message("m-final", session: session, role: "assistant", kind: "assistant_response", finish: "stop", at: ms - 1_000)
+        await monitor.start(home: fixture.home, policy: .expanded) { await updates.append($0) }
+        clock.advance(4)
+        await monitor.refresh()
+        var activity = try await task(updates)
+        XCTAssertEqual(activity.phase, .completed); XCTAssertTrue(activity.hasLiveEvidence, "Pacer shows the turn it saw as ended")
+        var observation = try await latest(updates)
+        XCTAssertTrue(observation.requests.isEmpty, "A complete reply waits for no go-ahead")
+
+        // A reply that went silent half an hour ago with nothing running ended the turn too, as an interruption.
+        try fixture.exec("UPDATE message SET data = replace(data, '\"stop\"', 'null') WHERE id='m-final'")
+        clock.advance(1800)
+        await monitor.refresh()
+        activity = try await task(updates)
+        XCTAssertEqual(activity.phase, .interrupted); XCTAssertFalse(activity.turnFailed)
+        observation = try await latest(updates)
+        XCTAssertTrue(observation.requests.isEmpty)
+
+        // A reply that asks for a tool nothing has started yet is what the user may be approving.
+        try fixture.exec("DELETE FROM message WHERE id='m-final'")
+        try fixture.message("m-call", session: session, role: "assistant", kind: "assistant_response", finish: "tool-calls", at: clock.ms)
+        clock.advance(4)
+        await monitor.refresh()
+        activity = try await task(updates)
+        XCTAssertEqual(activity.phase, .waitingForInput); XCTAssertTrue(activity.waitingForApproval)
+        observation = try await latest(updates)
+        XCTAssertEqual(observation.requests.map(\.kind), [.approval])
+        await monitor.stop()
+    }
+
     func testSpeedAndTodaysUsageComeFromZCodesOwnRecords() async throws {
         let fixture = try Fixture(), clock = Clock(at), monitor = try monitor(clock), updates = Updates()
         try fixture.session(session, title: "measured", updated: ms)

@@ -31,6 +31,8 @@ actor ZCodeMonitor: LocalHarnessMonitor {
     private var retryAt: Date?
     /// An open turn this long without a tool or a reply waits for the user's go-ahead.
     static let approvalGrace: TimeInterval = 3
+    /// The finishes ZCode writes when the model's reply is its last word, with no tool asked for.
+    static let finalFinishes: Set<String> = ["stop", "completed"]
     /// A reply counts as still being written for this long after it appears.
     static let streamingLifetime: TimeInterval = 1800
 
@@ -146,14 +148,23 @@ actor ZCodeMonitor: LocalHarnessMonitor {
                     let since = idleSince[session.id] ?? now
                     idleSince[session.id] = since
                     let idle = now.timeIntervalSince(since)
-                    changedAt = since
-                    if idle >= Self.approvalGrace {
-                        state = .waiting(.approval)
-                        observation.requests.append(Self.request(session: key, turn: turn, kind: .approval,
-                                                                  at: since.addingTimeInterval(Self.approvalGrace)))
+                    if idle >= Self.approvalGrace, let reply = reading.latestReply[session.id], Self.turnIsOver(reply) {
+                        // The model's last word is complete, or its reply went quiet for good, and nothing runs;
+                        // ZCode wrote no row for the turn, which happens when a session closes while finishing.
+                        // The turn is over: nothing waits for the user's go-ahead. The idle mark stays,
+                        // so a later read finds the turn over at once instead of timing it again.
+                        state = reply.finish == nil ? .interrupted(failed: false) : .finished
+                        changedAt = reply.created
                     } else {
-                        state = .working(.thinking)
-                        nextRetry = min(nextRetry ?? .infinity, Self.approvalGrace - idle + 0.5)
+                        changedAt = since
+                        if idle >= Self.approvalGrace {
+                            state = .waiting(.approval)
+                            observation.requests.append(Self.request(session: key, turn: turn, kind: .approval,
+                                                                      at: since.addingTimeInterval(Self.approvalGrace)))
+                        } else {
+                            state = .working(.thinking)
+                            nextRetry = min(nextRetry ?? .infinity, Self.approvalGrace - idle + 0.5)
+                        }
                     }
                 }
                 task.applyObservedTurn(state, id: turn, started: started, at: min(now, changedAt), live: true, model: model, effort: effort)
@@ -188,6 +199,14 @@ actor ZCodeMonitor: LocalHarnessMonitor {
                                         estimatedCost: reading.today.estimatedCost)
         observation.usage = usage
         if let nextRetry { scheduleRetry(after: nextRetry) }
+    }
+
+    /// Whether a reply that is not being written any more ends the turn. A reply that
+    /// asks for a tool does not: until that tool starts, the user may be approving it.
+    /// A reply that never finished counts only once it has been quiet past the streaming
+    /// lifetime, which is how this reply is reached.
+    private nonisolated static func turnIsOver(_ reply: ZCodeStore.Reply) -> Bool {
+        reply.finish.map(Self.finalFinishes.contains) ?? true
     }
 
     private nonisolated static func request(session: String, turn: String, kind: PendingAttentionRequest.Kind, at: Date) -> PendingAttentionRequest {
